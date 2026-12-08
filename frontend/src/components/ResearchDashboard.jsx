@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { FlaskConical, Play, Loader2, AlertTriangle } from "lucide-react";
 import { listBenchmarkRuns, runBenchmarks } from "../api/client";
+import { cn } from "../lib/cn";
 
 export default function ResearchDashboard({ modelStatus, apiConfig }) {
   const [dataset, setDataset] = useState("all");
@@ -55,24 +56,28 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
     <div className="space-y-5 pb-4 animate-fade-in">
       <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-white flex items-center gap-2">
+          <h2 className="text-xs font-semibold uppercase text-white text-balance flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-zinc-300" strokeWidth={1.8} />
             E1–E6 Ablation & Benchmark Suite (GSM8K, MATH, GPQA)
           </h2>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-zinc-400 text-pretty">
             Compare accuracy, reasoning verification quality, unsupported claim rate, token cost, and model calls across compute budgets.
           </p>
         </div>
 
         <div className="flex flex-wrap items-end gap-2.5 text-xs">
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="bench-strategy-select"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Model Backend
             </label>
             <select
+              id="bench-strategy-select"
               value={strategy}
               onChange={(e) => setStrategy(e.target.value)}
-              className="rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200"
+              className="rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
               <option value="simulator">Simulator (Offline)</option>
               <option value="shared_local">
@@ -84,13 +89,17 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
           </div>
 
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="bench-dataset-select"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Dataset
             </label>
             <select
+              id="bench-dataset-select"
               value={dataset}
               onChange={(e) => setDataset(e.target.value)}
-              className="rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200"
+              className="rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
               <option value="all">All (GSM8K + MATH + GPQA)</option>
               <option value="gsm8k">GSM8K</option>
@@ -100,121 +109,145 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
           </div>
 
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="bench-budget-input"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Budget
             </label>
             <input
+              id="bench-budget-input"
               type="number"
               min={500}
               max={20000}
               step={500}
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
-              className="w-24 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono"
+              className="w-24 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             />
           </div>
 
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="bench-items-input"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Items
             </label>
             <input
+              id="bench-items-input"
               type="number"
               min={2}
               max={50}
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              className="w-20 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono"
+              className="w-20 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             />
           </div>
 
           <button
+            type="button"
             onClick={handleRunSuite}
             disabled={running}
-            className="inline-flex items-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 font-semibold transition"
+            className="inline-flex items-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 font-semibold transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-            {running ? "Running Suite..." : "Run E1–E6"}
+            <span>{running ? "Running Suite..." : "Run E1–E6"}</span>
           </button>
         </div>
       </div>
 
       {running && (
-        <div className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 flex items-center justify-between shimmer-bar animate-fade-in">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 flex items-center justify-between shimmer-bar animate-fade-in"
+        >
           <div className="flex items-center gap-2.5 text-xs text-zinc-200 font-mono">
             <Loader2 className="w-4 h-4 animate-spin text-white" />
             <span>Evaluating E1–E6 across {dataset.toUpperCase()} ({strategy})...</span>
           </div>
-          <span className="text-[11px] font-mono text-zinc-400">Budget {budget} tok</span>
+          <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+            Budget {budget} tok
+          </span>
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3.5 text-xs text-white flex items-center gap-2">
+        <div
+          role="alert"
+          className="rounded-xl border border-zinc-400 bg-zinc-950 p-3.5 text-xs text-white flex items-center gap-2"
+        >
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+          <span className="text-pretty">{error}</span>
         </div>
       )}
 
       {overallRows.length > 0 ? (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+              <h3 className="text-xs font-semibold uppercase text-zinc-200 text-balance">
                 Accuracy & Reasoning Quality
               </h3>
               <div className="space-y-3">
-                {overallRows.map((row) => (
-                  <div key={`${row.experiment_id}-${row.dataset}`} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-zinc-200 font-medium">
-                        {row.experiment_id} · {row.system_name}
-                      </span>
-                      <span className="font-mono text-white">
-                        Acc {(row.accuracy * 100).toFixed(1)}% · Qual {(row.reasoning_quality * 100).toFixed(1)}%
-                      </span>
+                {overallRows.map((row) => {
+                  const acc = Math.min(1, Math.max(0, row.accuracy || 0));
+                  return (
+                    <div key={`${row.experiment_id}-${row.dataset}`} className="space-y-1">
+                      <div className="flex justify-between text-xs gap-2">
+                        <span className="text-zinc-200 font-medium truncate">
+                          {row.experiment_id} · {row.system_name}
+                        </span>
+                        <span className="font-mono tabular-nums text-white shrink-0">
+                          Acc {(acc * 100).toFixed(1)}% · Qual {(row.reasoning_quality * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
+                        <div
+                          className="h-full w-full bg-white origin-left transition-transform duration-200 ease-out"
+                          style={{ transform: `scaleX(${acc})` }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
-                      <div
-                        className="h-full bg-white transition-all duration-500 ease-out"
-                        style={{ width: `${row.accuracy * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-            </div>
+            </section>
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+              <h3 className="text-xs font-semibold uppercase text-zinc-200 text-balance">
                 Compute Consumption (Tokens & Calls)
               </h3>
               <div className="space-y-3">
-                {overallRows.map((row) => (
-                  <div key={`tok-${row.experiment_id}-${row.dataset}`} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-zinc-200 font-medium">{row.experiment_id}</span>
-                      <span className="font-mono text-zinc-300">
-                        {row.avg_tokens.toFixed(0)} tok · {row.avg_calls.toFixed(1)} calls · {row.avg_rounds.toFixed(1)} rnds
-                      </span>
+                {overallRows.map((row) => {
+                  const tokRatio = Math.min(1, Math.max(0, (row.avg_tokens || 0) / maxTokens));
+                  return (
+                    <div key={`tok-${row.experiment_id}-${row.dataset}`} className="space-y-1">
+                      <div className="flex justify-between text-xs gap-2">
+                        <span className="text-zinc-200 font-medium">{row.experiment_id}</span>
+                        <span className="font-mono tabular-nums text-zinc-300 shrink-0">
+                          {row.avg_tokens.toFixed(0)} tok · {row.avg_calls.toFixed(1)} calls · {row.avg_rounds.toFixed(1)} rnds
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
+                        <div
+                          className="h-full w-full bg-zinc-400 origin-left transition-transform duration-200 ease-out"
+                          style={{ transform: `scaleX(${tokRatio})` }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
-                      <div
-                        className="h-full bg-zinc-400 transition-all duration-500 ease-out"
-                        style={{ width: `${(row.avg_tokens / maxTokens) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-            </div>
+            </section>
           </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 overflow-x-auto">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 mb-3">
+          <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 overflow-x-auto">
+            <h3 className="text-xs font-semibold uppercase text-zinc-200 text-balance mb-3 tabular-nums">
               Benchmark Matrix (Run {latest.run_id} · Budget {latest.token_budget} tokens)
             </h3>
-            <table className="w-full text-xs text-left font-mono">
+            <table className="w-full text-xs text-left font-mono tabular-nums">
               <thead className="text-zinc-500 border-b border-zinc-800">
                 <tr>
                   <th className="py-2 pr-3">Exp</th>
@@ -232,7 +265,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
                 {latest.summaries.map((r, idx) => (
                   <tr
                     key={idx}
-                    className={r.experiment_id === "E6" ? "bg-zinc-900 text-white" : "text-zinc-300"}
+                    className={cn(r.experiment_id === "E6" ? "bg-zinc-900 text-white" : "text-zinc-300")}
                   >
                     <td className="py-2 pr-3 font-bold text-white">{r.experiment_id}</td>
                     <td className="py-2 pr-3 font-sans">{r.system_name}</td>
@@ -247,11 +280,13 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </section>
         </>
       ) : (
         <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center text-xs text-zinc-500">
-          Click <span className="text-white font-semibold">Run E1–E6</span> to benchmark Single LLM, Independent Agents, Fixed Debate, and DEBATE AI across GSM8K, MATH, and GPQA.
+          <p className="text-pretty">
+            Click <span className="text-white font-semibold">Run E1–E6</span> to benchmark Single LLM, Independent Agents, Fixed Debate, and DEBATE AI across GSM8K, MATH, and GPQA.
+          </p>
         </div>
       )}
     </div>

@@ -17,6 +17,7 @@ import RoundTimeline from "./components/RoundTimeline";
 import JudgePanel from "./components/JudgePanel";
 import ResearchDashboard from "./components/ResearchDashboard";
 import { DEFAULT_FREE_PRESETS } from "./components/FreeApiConfigCard";
+import { cn } from "./lib/cn";
 
 const STORAGE_KEY = "debate_ai_free_api_config";
 
@@ -38,6 +39,7 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [modelStatus, setModelStatus] = useState(null);
   const [isComputing, setIsComputing] = useState(false);
+
   const [apiConfig, setApiConfig] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -84,36 +86,43 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen lg:h-screen bg-black text-zinc-100 flex flex-col lg:overflow-hidden">
+    <div className="min-h-dvh lg:h-dvh bg-black text-zinc-100 flex flex-col lg:overflow-hidden">
       {/* Top Monochrome Command Bar */}
       <header className="border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur shrink-0 z-30">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
-            <div className="h-8 w-8 rounded-md bg-white text-black flex items-center justify-center font-mono text-xs font-bold tracking-tighter shadow-sm">
+            <div className="h-8 w-8 rounded-md bg-white text-black flex items-center justify-center font-mono text-xs font-bold shadow-sm">
               DA
             </div>
             <div className="hidden sm:block leading-tight">
-              <div className="text-sm font-semibold tracking-tight text-white">
+              <h1 className="text-sm font-semibold text-white text-balance">
                 DEBATE AI
-              </div>
-              <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
-                Multi-Agent Reasoning Engine
-              </div>
+              </h1>
+              <p className="text-[10px] font-mono uppercase text-zinc-500">
+                Multi-Agent Reasoning
+              </p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1">
+          <nav
+            role="tablist"
+            aria-label="Workspace sections"
+            className="flex items-center gap-1 overflow-x-auto py-1"
+          >
             {TABS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all duration-150 ${
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-[0.98]",
                     active
                       ? "bg-white text-black shadow-sm"
                       : "text-zinc-400 hover:text-white hover:bg-zinc-900"
-                  }`}
+                  )}
                 >
                   <Icon className="w-3.5 h-3.5" strokeWidth={1.8} />
                   <span>{label}</span>
@@ -122,9 +131,13 @@ export default function App() {
             })}
           </nav>
 
-          <div className="hidden md:flex items-center gap-2 text-[11px] font-mono shrink-0">
+          <div className="hidden md:flex items-center gap-2 text-[11px] font-mono tabular-nums shrink-0">
             {isComputing && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-black font-semibold animate-fade-in">
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-black font-semibold animate-fade-in"
+              >
                 <Radio className="w-3 h-3 animate-pulse" strokeWidth={2} />
                 COMPUTING
               </span>

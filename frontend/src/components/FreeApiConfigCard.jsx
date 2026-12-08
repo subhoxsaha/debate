@@ -1,6 +1,17 @@
 import React, { useState } from "react";
-import { KeyRound, Eye, EyeOff, CheckCircle2, AlertTriangle, Loader2, ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import {
+  KeyRound,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+} from "lucide-react";
 import { testFreeApiConfig } from "../api/client";
+import { cn } from "../lib/cn";
 
 export const DEFAULT_FREE_PRESETS = [
   {
@@ -128,20 +139,22 @@ export default function FreeApiConfigCard({
     <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 shrink-0">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 text-left"
+        className="w-full flex items-center justify-between gap-2 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
       >
         <div className="flex items-center gap-2 min-w-0">
           <KeyRound className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.8} />
           <div className="min-w-0">
-            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+            <div className="text-xs font-semibold uppercase text-zinc-200 flex items-center gap-2">
               <span>Free LLM API</span>
               <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                className={cn(
+                  "text-[10px] font-mono px-1.5 py-0.5 rounded",
                   isReady
                     ? "bg-white text-black font-semibold"
                     : "border border-zinc-800 text-zinc-500"
-                }`}
+                )}
               >
                 {isReady ? selectedProvider.id.toUpperCase() : "NO KEY"}
               </span>
@@ -161,13 +174,17 @@ export default function FreeApiConfigCard({
       {open && (
         <div className="mt-3 pt-3 border-t border-zinc-900 space-y-2.5 text-[11px] animate-fade-in">
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="free-provider-select"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Free Provider (Pre-defined)
             </label>
             <select
+              id="free-provider-select"
               value={selectedProvider.id}
               onChange={(e) => handleProviderChange(e.target.value)}
-              className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-zinc-400"
+              className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
               {activePresets.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -178,13 +195,17 @@ export default function FreeApiConfigCard({
           </div>
 
           <div>
-            <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
+            <label
+              htmlFor="free-model-select"
+              className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+            >
               Free Model
             </label>
             <select
+              id="free-model-select"
               value={apiConfig.model}
               onChange={(e) => handleModelChange(e.target.value)}
-              className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-zinc-400"
+              className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
               {selectedProvider.models.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -196,23 +217,27 @@ export default function FreeApiConfigCard({
 
           {selectedProvider.requires_key && (
             <div>
-              <label className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]">
-                API Key (Stored locally in browser only)
+              <label
+                htmlFor="free-api-key-input"
+                className="block text-zinc-500 mb-1 font-mono uppercase text-[10px]"
+              >
+                API Key (Browser localStorage only)
               </label>
               <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <input
+                    id="free-api-key-input"
                     type={showKey ? "text" : "password"}
                     value={apiConfig.api_key || ""}
                     onChange={(e) => handleKeyChange(e.target.value)}
                     placeholder={selectedProvider.key_hint}
-                    className="w-full rounded-md bg-black border border-zinc-800 pl-2.5 pr-8 py-1.5 text-zinc-200 font-mono focus:outline-none focus:border-white"
+                    className="w-full rounded-md bg-black border border-zinc-800 pl-2.5 pr-8 py-1.5 text-zinc-200 font-mono focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey((s) => !s)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
-                    aria-label="Toggle API key visibility"
+                    aria-label={showKey ? "Hide API key" : "Show API key"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white rounded"
                   >
                     {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -221,8 +246,8 @@ export default function FreeApiConfigCard({
                   <button
                     type="button"
                     onClick={() => handleKeyChange("")}
-                    className="p-1.5 rounded-md border border-zinc-800 bg-black text-zinc-400 hover:text-white hover:border-zinc-600"
-                    title="Clear API Key"
+                    aria-label="Clear API key"
+                    className="p-1.5 rounded-md border border-zinc-800 bg-black text-zinc-400 hover:text-white hover:border-zinc-600 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -236,23 +261,26 @@ export default function FreeApiConfigCard({
               type="button"
               onClick={handleTest}
               disabled={testing || (selectedProvider.requires_key && !apiConfig.api_key?.trim())}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-white hover:text-black disabled:opacity-40 px-3 py-1.5 text-[11px] font-mono font-medium text-white transition"
+              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-white hover:text-black disabled:opacity-40 px-3 py-1.5 text-[11px] font-mono font-medium text-white transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               {testing ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
               <span>{testing ? "Testing..." : "Test Connection"}</span>
             </button>
 
             {testResult && (
-              <span className="text-[11px] font-mono text-white flex items-center gap-1">
+              <span className="text-[11px] font-mono tabular-nums text-white flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" /> {testResult}
               </span>
             )}
           </div>
 
           {testError && (
-            <div className="rounded border border-zinc-600 bg-black px-2.5 py-1.5 text-[11px] text-zinc-200 flex items-center gap-1.5">
+            <div
+              role="alert"
+              className="rounded border border-zinc-600 bg-black px-2.5 py-1.5 text-[11px] text-zinc-200 flex items-center gap-1.5"
+            >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-all">{testError}</span>
+              <span className="break-all text-pretty">{testError}</span>
             </div>
           )}
         </div>
