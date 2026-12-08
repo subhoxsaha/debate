@@ -54,9 +54,9 @@ export default function AgentProfiles({ session, liveArgs = [], policyArms = [] 
   }
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="space-y-3 sm:space-y-5 pb-4">
       {selection && (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 flex flex-wrap items-center justify-between gap-3 animate-fade-slide-up">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3 animate-fade-slide-up">
           <div className="min-w-0">
             <h2 className="text-xs font-semibold uppercase text-zinc-200 text-balance">
               Adaptive Agent Selection Policy
@@ -74,7 +74,7 @@ export default function AgentProfiles({ session, liveArgs = [], policyArms = [] 
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-4">
         {Object.entries(ROLE_META).map(([role, meta]) => {
           const Icon = meta.Icon;
           const isSelected = !selection || selection.selected_agents.includes(role);
@@ -86,7 +86,7 @@ export default function AgentProfiles({ session, liveArgs = [], policyArms = [] 
             <div
               key={role}
               className={cn(
-                "rounded-xl border p-4 animate-fade-slide-up",
+                "rounded-xl border p-3 sm:p-4 animate-fade-slide-up",
                 isSelected
                   ? "border-zinc-800 bg-zinc-950"
                   : "border-zinc-900 bg-black opacity-45"

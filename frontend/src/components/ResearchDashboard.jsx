@@ -53,19 +53,19 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
   const maxTokens = Math.max(1, ...overallRows.map((r) => r.avg_tokens || 1));
 
   return (
-    <div className="space-y-5 pb-4 animate-fade-in">
-      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-3 sm:space-y-5 pb-4 animate-fade-in">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-3 sm:gap-4">
         <div className="space-y-1">
           <h2 className="text-xs font-semibold uppercase text-white text-balance flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-zinc-300" strokeWidth={1.8} />
-            E1–E6 Ablation & Benchmark Suite (GSM8K, MATH, GPQA)
+            E1–E6 Benchmark Suite (GSM8K · MATH · GPQA)
           </h2>
-          <p className="text-xs text-zinc-400 text-pretty">
-            Compare accuracy, reasoning verification quality, unsupported claim rate, token cost, and model calls across compute budgets.
+          <p className="text-[11px] sm:text-xs text-zinc-400 text-pretty">
+            Compare accuracy, verification quality, unsupported claims, tokens, and calls across compute budgets.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-end gap-2.5 text-xs">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 text-xs">
           <div>
             <label
               htmlFor="bench-strategy-select"
@@ -123,7 +123,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
               step={500}
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
-              className="w-24 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+              className="w-full sm:w-24 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             />
           </div>
 
@@ -141,7 +141,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
               max={50}
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              className="w-20 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+              className="w-full sm:w-20 rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             />
           </div>
 
@@ -149,7 +149,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
             type="button"
             onClick={handleRunSuite}
             disabled={running}
-            className="inline-flex items-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 font-semibold transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="col-span-2 sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 font-semibold transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
             <span>{running ? "Running Suite..." : "Run E1–E6"}</span>

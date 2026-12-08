@@ -21,13 +21,13 @@ export default function ArgumentMap({ session, liveArgs = [] }) {
       : [{ round_num: 0, phase: "live", arguments: liveArgs, round_tokens: 0 }];
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="space-y-3 sm:space-y-5 pb-4">
       {displayRounds.map((rnd) => (
         <section
           key={rnd.round_num}
-          className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 animate-fade-slide-up"
+          className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 animate-fade-slide-up"
         >
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-zinc-900">
+          <div className="flex items-center justify-between mb-3 sm:mb-4 pb-2 border-b border-zinc-900">
             <h2 className="text-xs font-semibold uppercase text-white text-balance tabular-nums">
               Round {rnd.round_num} · <span className="text-zinc-400">{rnd.phase}</span>
             </h2>
@@ -36,11 +36,11 @@ export default function ArgumentMap({ session, liveArgs = [] }) {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 sm:gap-3.5">
             {rnd.arguments.map((arg) => (
               <article
                 key={arg.id}
-                className="rounded-lg border border-zinc-800 bg-black p-4 space-y-3"
+                className="rounded-lg border border-zinc-800 bg-black p-3 sm:p-4 space-y-2.5 sm:space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">

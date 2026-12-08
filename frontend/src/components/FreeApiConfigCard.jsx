@@ -136,7 +136,7 @@ export default function FreeApiConfigCard({
   const isReady = !selectedProvider.requires_key || Boolean(apiConfig.api_key?.trim());
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 shrink-0">
+    <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-3.5 shrink-0">
       <button
         type="button"
         aria-expanded={open}

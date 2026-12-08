@@ -25,7 +25,7 @@ export default function JudgePanel({ session }) {
   }
 
   return (
-    <div className="space-y-5 pb-4 animate-fade-in">
+    <div className="space-y-3 sm:space-y-5 pb-4 animate-fade-in">
       {judge.consensus_without_evidence_warning && (
         <div
           role="alert"
@@ -43,8 +43,8 @@ export default function JudgePanel({ session }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
+        <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 sm:p-5 space-y-3 sm:space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase text-white text-balance flex items-center gap-2">
               <Scale className="w-4 h-4 text-zinc-300" strokeWidth={1.8} />
@@ -82,7 +82,7 @@ export default function JudgePanel({ session }) {
           </p>
         </section>
 
-        <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+        <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 sm:p-5 space-y-3 sm:space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase text-white text-balance flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-zinc-300" strokeWidth={1.8} />
@@ -126,7 +126,7 @@ export default function JudgePanel({ session }) {
         </section>
       </div>
 
-      <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+      <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 sm:p-5 space-y-3">
         <h2 className="text-xs font-semibold uppercase text-white text-balance flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-zinc-300" strokeWidth={1.8} />
           <span>Preserved Unresolved Disagreements</span>

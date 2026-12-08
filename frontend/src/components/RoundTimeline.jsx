@@ -20,8 +20,8 @@ export default function RoundTimeline({ session }) {
   const current = rounds[activeIdx];
 
   return (
-    <div className="space-y-5 pb-4 animate-fade-in">
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Round selector">
+    <div className="space-y-3 sm:space-y-5 pb-4 animate-fade-in">
+      <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-0.5" role="group" aria-label="Round selector">
         {rounds.map((r, idx) => {
           const active = idx === activeIdx;
           return (
@@ -31,7 +31,7 @@ export default function RoundTimeline({ session }) {
               aria-pressed={active}
               onClick={() => setSelectedIdx(idx)}
               className={cn(
-                "px-3.5 py-1.5 rounded-md text-xs font-mono tabular-nums font-medium border transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-2",
+                "px-2.5 sm:px-3.5 py-1.5 rounded-md text-[11px] sm:text-xs font-mono tabular-nums font-medium border whitespace-nowrap transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-1.5",
                 active
                   ? "bg-white text-black border-white"
                   : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-500 hover:text-white"
@@ -44,33 +44,33 @@ export default function RoundTimeline({ session }) {
         })}
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5">
-          <div className="text-[10px] font-mono uppercase text-zinc-500">Convergence Score</div>
-          <div className="text-xl font-mono tabular-nums font-semibold text-white mt-1">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3.5">
+          <div className="text-[10px] font-mono uppercase text-zinc-500">Convergence</div>
+          <div className="text-base sm:text-xl font-mono tabular-nums font-semibold text-white mt-0.5 sm:mt-1">
             {current.stopping ? `${(current.stopping.convergence_score * 100).toFixed(1)}%` : "—"}
           </div>
         </div>
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5">
-          <div className="text-[10px] font-mono uppercase text-zinc-500">Evidence Novelty</div>
-          <div className="text-xl font-mono tabular-nums font-semibold text-white mt-1">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3.5">
+          <div className="text-[10px] font-mono uppercase text-zinc-500">Novelty</div>
+          <div className="text-base sm:text-xl font-mono tabular-nums font-semibold text-white mt-0.5 sm:mt-1">
             {current.stopping ? `${(current.stopping.novelty_ratio * 100).toFixed(1)}%` : "—"}
           </div>
         </div>
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3.5">
           <div className="text-[10px] font-mono uppercase text-zinc-500">Round Cost</div>
-          <div className="text-xl font-mono tabular-nums font-semibold text-white mt-1">
+          <div className="text-base sm:text-xl font-mono tabular-nums font-semibold text-white mt-0.5 sm:mt-1">
             {current.round_tokens}{" "}
-            <span className="text-xs font-normal text-zinc-500">
-              tok ({current.round_latency_ms} ms)
+            <span className="text-[10px] sm:text-xs font-normal text-zinc-500">
+              tok
             </span>
           </div>
         </div>
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3.5">
           <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-1">
-            <StopCircle className="w-3 h-3" /> Stopping Rule
+            <StopCircle className="w-3 h-3" /> Stop Rule
           </div>
-          <div className="text-sm font-mono font-semibold text-zinc-200 mt-1.5 truncate">
+          <div className="text-xs sm:text-sm font-mono font-semibold text-zinc-200 mt-1 truncate">
             {current.stopping?.reason || "continue"}
           </div>
         </div>
