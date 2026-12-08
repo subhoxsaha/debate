@@ -51,6 +51,7 @@ async def health() -> dict[str, Any]:
         "local_model_id": settings.local_model_id,
         "local_quantization_4bit": settings.local_quantization_4bit,
         "storage_backend": repo.backend,
+        "storage_warning": repo.postgres_error,
     }
 
 
@@ -58,7 +59,11 @@ async def health() -> dict[str, Any]:
 async def readiness() -> dict[str, Any]:
     if not repo.ping():
         raise HTTPException(status_code=503, detail="Database readiness check failed")
-    return {"status": "ready", "storage_backend": repo.backend}
+    return {
+        "status": "ready",
+        "storage_backend": repo.backend,
+        "storage_warning": repo.postgres_error,
+    }
 
 
 @app.get("/api/models/status")

@@ -218,6 +218,22 @@ def test_url_and_dsn_sanitization_prevents_idna_errors():
         _sanitize_base_url("https://bad..host.com/v1")
 
     assert _clean_dsn(' "postgres://user:pass@ep-1.neon.tech/db" ') == "postgresql://user:pass@ep-1.neon.tech/db"
+    assert (
+        _clean_dsn("psql 'postgresql://user:pass@ep-1.neon.tech/db?sslmode=require'")
+        == "postgresql://user:pass@ep-1.neon.tech/db?sslmode=require"
+    )
     assert _clean_dsn("   ") is None
     with pytest.raises(ValueError):
         _clean_dsn("postgresql://user:pass@ep-...neon.tech/db")
+
+
+def test_repository_falls_back_gracefully_on_bad_postgres_dsn(tmp_path):
+    from backend.app.storage import DebateRepository
+
+    repo = DebateRepository(
+        db_path=str(tmp_path / "fallback.db"),
+        postgres_dsn="postgresql://user:pass@ep-...neon.tech/db",
+    )
+    assert repo.backend == "sqlite"
+    assert repo.postgres_error is not None
+    assert repo.ping() is True

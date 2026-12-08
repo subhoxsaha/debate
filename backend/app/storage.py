@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -13,11 +14,16 @@ from urllib.parse import urlsplit
 from backend.app.config import get_settings
 from backend.app.schemas import DebateSession, ExperimentSummary
 
+logger = logging.getLogger(__name__)
+
 
 def _clean_dsn(raw: str | None) -> str | None:
     if not raw:
         return None
-    cleaned = raw.strip().strip('"').strip("'").strip()
+    cleaned = raw.strip()
+    if cleaned.lower().startswith("psql "):
+        cleaned = cleaned[5:].strip()
+    cleaned = cleaned.strip('"').strip("'").strip()
     if not cleaned:
         return None
     if cleaned.startswith("postgres://"):
@@ -27,23 +33,40 @@ def _clean_dsn(raw: str | None) -> str | None:
     if not host or any(len(lbl) == 0 or len(lbl) > 63 for lbl in host.split(".")):
         raise ValueError(
             "Invalid PostgreSQL DSN hostname. Check DEBATE_POSTGRES_DSN / DATABASE_URL "
-            "(ensure no surrounding quotes and URL-encode special characters like '@' as '%40' in passwords)."
+            "(ensure no surrounding quotes, no '...' placeholder, and URL-encode special characters like '@' as '%40' in passwords)."
         )
     return cleaned
 
 
 class DebateRepository:
-    """Dual-backend repository: PostgreSQL when DSN is set, otherwise SQLite."""
+    """Dual-backend repository: PostgreSQL when DSN is valid/reachable, otherwise SQLite."""
 
     def __init__(self, db_path: str | None = None, postgres_dsn: str | None = None) -> None:
         settings = get_settings()
         raw_dsn = postgres_dsn or settings.postgres_dsn or os.getenv("DATABASE_URL")
-        self.postgres_dsn = _clean_dsn(raw_dsn)
         self.db_path = db_path or settings.database_path
+        self.postgres_error: str | None = None
+        self.postgres_dsn: str | None = None
+
+        try:
+            self.postgres_dsn = _clean_dsn(raw_dsn)
+        except ValueError as exc:
+            self.postgres_error = str(exc)
+            logger.warning("Falling back to SQLite: %s", exc)
+
         self.backend = "postgres" if self.postgres_dsn else "sqlite"
 
-        if self.backend == "sqlite":
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.backend == "postgres":
+            try:
+                self._init_schema()
+                return
+            except Exception as exc:
+                self.postgres_error = f"PostgreSQL connection failed ({exc}); using local SQLite fallback."
+                logger.warning(self.postgres_error)
+                self.postgres_dsn = None
+                self.backend = "sqlite"
+
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
     @contextmanager
