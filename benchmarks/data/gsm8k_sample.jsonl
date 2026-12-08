@@ -1,0 +1,10 @@
+{"id": "gsm8k_01", "question": "A bakery makes 24 croissants per batch. It bakes 5 batches in the morning and 3 batches in the afternoon, then sells 140 croissants. How many croissants remain?", "answer": "52"}
+{"id": "gsm8k_02", "question": "Maya buys 4 notebooks at 6 dollars each and 3 pens at 2 dollars each. If she pays with a 50-dollar bill, how much change does she receive?", "answer": "20"}
+{"id": "gsm8k_03", "question": "A train travels at 60 mph for 2.5 hours, then slows to 40 mph for 1.5 hours. What is the total distance traveled in miles?", "answer": "210"}
+{"id": "gsm8k_04", "question": "Liam has 3 times as many marbles as Noah. Together they have 48 marbles. How many marbles does Liam have?", "answer": "36"}
+{"id": "gsm8k_05", "question": "A server processes 180 requests per minute. After a 25% throughput optimization, how many requests does it process in 4 minutes?", "answer": "900"}
+{"id": "gsm8k_06", "question": "Sara reads 18 pages per day for 6 days and 24 pages on the 7th day. How many pages did she read in total?", "answer": "132"}
+{"id": "gsm8k_07", "question": "A tank holds 120 liters of water. A pipe drains 8 liters per minute while another adds 3 liters per minute. After 10 minutes, how many liters remain?", "answer": "70"}
+{"id": "gsm8k_08", "question": "An item originally costs 80 dollars. It is discounted by 15%, and then a 10% sales tax is applied to the discounted price. What is the final price in dollars?", "answer": "74.8"}
+{"id": "gsm8k_09", "question": "Four coworkers split a 156-dollar bill equally, and each adds a 4-dollar tip. How much does each person pay?", "answer": "43"}
+{"id": "gsm8k_10", "question": "A factory produces 45 widgets per hour for 8 hours. If 12 widgets fail inspection, how many pass?", "answer": "348"}

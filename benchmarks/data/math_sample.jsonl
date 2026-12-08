@@ -1,0 +1,8 @@
+{"id": "math_01", "question": "Solve for x if 3x - 7 = 2x + 11.", "answer": "18"}
+{"id": "math_02", "question": "Find the sum of the first 12 positive integers: 1 + 2 + ... + 12.", "answer": "78"}
+{"id": "math_03", "question": "If f(x) = 2x^2 - 3x + 5, compute f(4).", "answer": "25"}
+{"id": "math_04", "question": "How many distinct permutations can be formed from the letters of the word LEVEL?", "answer": "30"}
+{"id": "math_05", "question": "What is the remainder when 7^3 is divided by 10?", "answer": "3"}
+{"id": "math_06", "question": "A right triangle has legs of length 9 and 12. What is the length of its hypotenuse?", "answer": "15"}
+{"id": "math_07", "question": "If log2(x) = 5, what is the value of x?", "answer": "32"}
+{"id": "math_08", "question": "Find the determinant of the 2x2 matrix [[4, 3], [2, 5]].", "answer": "14"}
