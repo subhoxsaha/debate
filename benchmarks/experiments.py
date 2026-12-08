@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from backend.app.engine.graph import DebateOrchestrator
 from backend.app.schemas import (
+    ApiOverrideConfig,
     DebateMode,
     DebateRequest,
     DebateSession,
@@ -35,6 +36,7 @@ async def run_experiment_suite(
     token_budget: int = 4000,
     max_items_per_dataset: int = 10,
     model_strategy: ModelStrategy = ModelStrategy.SIMULATOR,
+    api_config: ApiOverrideConfig | None = None,
     use_hf: bool = False,
     repo: DebateRepository | None = None,
 ) -> dict[str, object]:
@@ -65,6 +67,7 @@ async def run_experiment_suite(
                     token_budget=token_budget,
                     call_budget=max(4, token_budget // 180),
                     ground_truth_hint=item.answer if model_strategy == ModelStrategy.SIMULATOR else None,
+                    api_config=api_config,
                 )
                 sess = await orchestrator.run(req, persist=False)
                 sessions.append(sess)

@@ -8,9 +8,28 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 from backend.app.config import get_settings
 from backend.app.schemas import DebateSession, ExperimentSummary
+
+
+def _clean_dsn(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().strip('"').strip("'").strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql://" + cleaned[len("postgres://") :]
+    parsed = urlsplit(cleaned)
+    host = parsed.hostname or ""
+    if not host or any(len(lbl) == 0 or len(lbl) > 63 for lbl in host.split(".")):
+        raise ValueError(
+            "Invalid PostgreSQL DSN hostname. Check DEBATE_POSTGRES_DSN / DATABASE_URL "
+            "(ensure no surrounding quotes and URL-encode special characters like '@' as '%40' in passwords)."
+        )
+    return cleaned
 
 
 class DebateRepository:
@@ -18,7 +37,8 @@ class DebateRepository:
 
     def __init__(self, db_path: str | None = None, postgres_dsn: str | None = None) -> None:
         settings = get_settings()
-        self.postgres_dsn = postgres_dsn or settings.postgres_dsn or os.getenv("DATABASE_URL")
+        raw_dsn = postgres_dsn or settings.postgres_dsn or os.getenv("DATABASE_URL")
+        self.postgres_dsn = _clean_dsn(raw_dsn)
         self.db_path = db_path or settings.database_path
         self.backend = "postgres" if self.postgres_dsn else "sqlite"
 
@@ -94,7 +114,13 @@ class DebateRepository:
             )
 
     def save_session(self, session: DebateSession) -> None:
-        payload = session.model_dump_json()
+        # Never persist user-supplied raw API keys into SQLite/PostgreSQL
+        if session.request.api_config and session.request.api_config.api_key:
+            safe_session = session.model_copy(deep=True)
+            safe_session.request.api_config.api_key = "***"
+            payload = safe_session.model_dump_json()
+        else:
+            payload = session.model_dump_json()
         with self._connect() as conn:
             conn.execute(
                 self._p(

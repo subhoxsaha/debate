@@ -1,4 +1,4 @@
-"""Model registry resolving per-agent adapters and probing live hardware/runtime readiness."""
+"""Model registry resolving per-agent adapters, free LLM presets, and hardware/runtime readiness."""
 
 from __future__ import annotations
 
@@ -12,7 +12,56 @@ from backend.app.models.api_adapter import OpenAICompatibleAdapter
 from backend.app.models.base import ModelAdapter
 from backend.app.models.local_hf_adapter import LocalHFAdapter
 from backend.app.models.simulator_adapter import SimulatorAdapter
-from backend.app.schemas import AgentRole, DebateRequest, ModelStrategy
+from backend.app.schemas import AgentRole, ApiOverrideConfig, DebateRequest, ModelStrategy
+
+FREE_LLM_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "groq",
+        "name": "Groq (Free Tier)",
+        "base_url": "https://api.groq.com/openai/v1",
+        "requires_key": True,
+        "key_hint": "gsk_...",
+        "models": [
+            {"id": "llama-3.1-8b-instant", "label": "Llama 3.1 8B Instant (Fast Free)"},
+            {"id": "llama-3.3-70b-versatile", "label": "Llama 3.3 70B Versatile (Free)"},
+        ],
+    },
+    {
+        "id": "gemini",
+        "name": "Google Gemini (Free Tier)",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "requires_key": True,
+        "key_hint": "AIza...",
+        "models": [
+            {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash (Free Tier)"},
+            {"id": "gemini-2.0-flash", "label": "Gemini 2.0 Flash (Free Tier)"},
+        ],
+    },
+    {
+        "id": "openrouter",
+        "name": "OpenRouter (:free Models)",
+        "base_url": "https://openrouter.ai/api/v1",
+        "requires_key": True,
+        "key_hint": "sk-or-v1-...",
+        "models": [
+            {"id": "meta-llama/llama-3.3-70b-instruct:free", "label": "Llama 3.3 70B Instruct (:free)"},
+            {"id": "google/gemma-3-27b-it:free", "label": "Gemma 3 27B IT (:free)"},
+            {"id": "qwen/qwen-2.5-72b-instruct:free", "label": "Qwen 2.5 72B Instruct (:free)"},
+        ],
+    },
+    {
+        "id": "ollama",
+        "name": "Local Ollama (Free Offline)",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "requires_key": False,
+        "key_hint": "No key required",
+        "models": [
+            {"id": "qwen2.5:3b", "label": "Qwen 2.5 3B (Local Free)"},
+            {"id": "llama3.2:3b", "label": "Llama 3.2 3B (Local Free)"},
+            {"id": "phi3:mini", "label": "Phi-3 Mini (Local Free)"},
+        ],
+    },
+]
 
 
 def _has_pkg(name: str) -> bool:
@@ -20,7 +69,7 @@ def _has_pkg(name: str) -> bool:
 
 
 async def inspect_runtime_capabilities() -> dict[str, Any]:
-    """Inspect real GPU, local HF packages, API credentials, Ollama, and DB readiness."""
+    """Inspect real GPU, local HF packages, API credentials, Ollama, and free LLM presets."""
     settings = get_settings()
 
     gpu_info: dict[str, Any] = {"cuda_available": False, "device_name": None, "vram_mb": None}
@@ -70,13 +119,29 @@ async def inspect_runtime_capabilities() -> dict[str, Any]:
         "api_base_url": settings.api_base_url,
         "api_model": settings.api_model,
         "ollama_models": ollama_models,
+        "free_llm_presets": FREE_LLM_PRESETS,
     }
 
 
 class ModelRegistry:
-    """Maps agent roles to model adapters while supporting per-role API overrides."""
+    """Maps agent roles to model adapters while supporting per-request free API overrides."""
 
-    def _api_adapter_for_role(self, role: AgentRole) -> OpenAICompatibleAdapter:
+    def _api_adapter_for_role(
+        self,
+        role: AgentRole,
+        api_override: ApiOverrideConfig | None = None,
+    ) -> OpenAICompatibleAdapter:
+        if api_override is not None:
+            allowed_urls = {p["base_url"].rstrip("/") for p in FREE_LLM_PRESETS}
+            allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
+            if api_override.base_url.rstrip("/") not in allowed_urls or api_override.model not in allowed_models:
+                raise ValueError("Only pre-defined free LLM providers and models are permitted.")
+            return OpenAICompatibleAdapter(
+                base_url=api_override.base_url,
+                api_key=api_override.api_key,
+                model=api_override.model,
+            )
+
         settings = get_settings()
         role_model_map = {
             AgentRole.PROPOSER: settings.api_proposer_model,
@@ -92,6 +157,7 @@ class ModelRegistry:
     def resolve(self, request: DebateRequest) -> dict[AgentRole, tuple[ModelAdapter, str]]:
         strategy = request.model_strategy
         diversity = request.model_diversity_mode
+        api_cfg = request.api_config
 
         if strategy == ModelStrategy.SIMULATOR:
             if diversity == "same_model":
@@ -111,12 +177,12 @@ class ModelRegistry:
             return {role: (local, local.name) for role in AgentRole}
 
         if strategy == ModelStrategy.API:
-            if diversity == "same_model":
-                shared_api = OpenAICompatibleAdapter()
+            if diversity == "same_model" or api_cfg is not None:
+                shared_api = self._api_adapter_for_role(AgentRole.PROPOSER, api_cfg)
                 return {role: (shared_api, shared_api.name) for role in AgentRole}
             resolved: dict[AgentRole, tuple[ModelAdapter, str]] = {}
             for role in AgentRole:
-                adapter = self._api_adapter_for_role(role)
+                adapter = self._api_adapter_for_role(role, None)
                 resolved[role] = (adapter, adapter.name)
             return resolved
 
@@ -125,8 +191,8 @@ class ModelRegistry:
         return {
             AgentRole.PROPOSER: (local, local.name),
             AgentRole.CRITIC: (local, local.name),
-            AgentRole.RESEARCHER: (self._api_adapter_for_role(AgentRole.RESEARCHER), "api-researcher"),
-            AgentRole.ALTERNATIVE: (self._api_adapter_for_role(AgentRole.ALTERNATIVE), "api-alternative"),
-            AgentRole.JUDGE: (self._api_adapter_for_role(AgentRole.JUDGE), "api-judge"),
+            AgentRole.RESEARCHER: (self._api_adapter_for_role(AgentRole.RESEARCHER, api_cfg), "api-researcher"),
+            AgentRole.ALTERNATIVE: (self._api_adapter_for_role(AgentRole.ALTERNATIVE, api_cfg), "api-alternative"),
+            AgentRole.JUDGE: (self._api_adapter_for_role(AgentRole.JUDGE, api_cfg), "api-judge"),
             AgentRole.SYNTHESIZER: (local, local.name),
         }

@@ -12,6 +12,19 @@ export async function fetchModelStatus() {
   return res.json();
 }
 
+export async function testFreeApiConfig(cfg) {
+  const res = await fetch(`${API_BASE}/api/models/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cfg),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || "API test failed");
+  }
+  return data;
+}
+
 export async function listDebates(limit = 20) {
   const res = await fetch(`${API_BASE}/api/debates?limit=${limit}`);
   if (!res.ok) throw new Error("Failed to load debate history");

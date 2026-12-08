@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { FlaskConical, Play, Loader2, AlertTriangle } from "lucide-react";
 import { listBenchmarkRuns, runBenchmarks } from "../api/client";
 
-export default function ResearchDashboard({ modelStatus }) {
+export default function ResearchDashboard({ modelStatus, apiConfig }) {
   const [dataset, setDataset] = useState("all");
   const [strategy, setStrategy] = useState("simulator");
   const [budget, setBudget] = useState(4000);
@@ -28,12 +28,15 @@ export default function ResearchDashboard({ modelStatus }) {
     setRunning(true);
     setError("");
     try {
+      const needsApi = strategy === "api" || strategy === "hybrid";
+      const hasKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
       const res = await runBenchmarks({
         dataset,
         experiments: ["E1", "E2", "E3", "E4", "E5", "E6"],
         token_budget: Number(budget),
         max_items_per_dataset: Number(limit),
         model_strategy: strategy,
+        api_config: needsApi && hasKey ? apiConfig : null,
       });
       setRuns((prev) => [res, ...prev]);
     } catch (err) {

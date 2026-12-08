@@ -16,6 +16,9 @@ import ArgumentMap from "./components/ArgumentMap";
 import RoundTimeline from "./components/RoundTimeline";
 import JudgePanel from "./components/JudgePanel";
 import ResearchDashboard from "./components/ResearchDashboard";
+import { DEFAULT_FREE_PRESETS } from "./components/FreeApiConfigCard";
+
+const STORAGE_KEY = "debate_ai_free_api_config";
 
 const TABS = [
   { id: "room", label: "Debate Room", Icon: Terminal },
@@ -35,6 +38,29 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [modelStatus, setModelStatus] = useState(null);
   const [isComputing, setIsComputing] = useState(false);
+  const [apiConfig, setApiConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // Ignore storage errors
+    }
+    const first = DEFAULT_FREE_PRESETS[0];
+    return {
+      provider_id: first.id,
+      base_url: first.base_url,
+      model: first.models[0].id,
+      api_key: "",
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(apiConfig));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [apiConfig]);
 
   const refreshData = async () => {
     try {
@@ -129,6 +155,8 @@ export default function App() {
             onCompleted={refreshData}
             modelStatus={modelStatus}
             setIsComputing={setIsComputing}
+            apiConfig={apiConfig}
+            setApiConfig={setApiConfig}
           />
         )}
         {activeTab !== "room" && (
@@ -139,7 +167,9 @@ export default function App() {
             {activeTab === "map" && <ArgumentMap session={session} liveArgs={liveArgs} />}
             {activeTab === "timeline" && <RoundTimeline session={session} />}
             {activeTab === "judge" && <JudgePanel session={session} />}
-            {activeTab === "research" && <ResearchDashboard modelStatus={modelStatus} />}
+            {activeTab === "research" && (
+              <ResearchDashboard modelStatus={modelStatus} apiConfig={apiConfig} />
+            )}
           </div>
         )}
       </main>

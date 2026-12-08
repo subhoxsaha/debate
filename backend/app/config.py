@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,14 @@ class Settings(BaseSettings):
         env_file=".env",
         extra="ignore",
     )
+
+    @field_validator("postgres_dsn", "api_base_url", "api_key", "api_model", "local_model_id", mode="before")
+    @classmethod
+    def _strip_quotes_and_ws(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'").strip()
+            return cleaned
+        return v
 
     app_name: str = "DEBATE AI — Multi-Agent Reasoning Engine"
     debug: bool = False

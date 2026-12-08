@@ -5,12 +5,22 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from backend.app.config import get_settings
 from backend.app.models.base import ModelAdapter, ModelResponse, extract_json_object
 from backend.app.schemas import AgentRole
+
+
+def _sanitize_base_url(raw: str) -> str:
+    cleaned = raw.strip().strip('"').strip("'").strip().rstrip("/")
+    parsed = urlsplit(cleaned)
+    host = parsed.hostname or ""
+    if parsed.scheme not in ("http", "https") or not host or any(len(lbl) == 0 or len(lbl) > 63 for lbl in host.split(".")):
+        raise ValueError(f"Invalid API base_url: {raw!r}. Expected a valid http(s)://host URL.")
+    return cleaned
 
 
 class OpenAICompatibleAdapter(ModelAdapter):
@@ -25,9 +35,10 @@ class OpenAICompatibleAdapter(ModelAdapter):
         max_retries: int | None = None,
     ) -> None:
         settings = get_settings()
-        self.base_url = (base_url or settings.api_base_url).rstrip("/")
-        self.api_key = api_key if api_key is not None else settings.api_key
-        self.model = model or settings.api_model
+        self.base_url = _sanitize_base_url(base_url or settings.api_base_url)
+        raw_key = api_key if api_key is not None else settings.api_key
+        self.api_key = raw_key.strip().strip('"').strip("'")
+        self.model = (model or settings.api_model).strip()
         self.timeout_seconds = timeout_seconds or settings.api_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.api_max_retries
         self.name = f"api:{self.model}"

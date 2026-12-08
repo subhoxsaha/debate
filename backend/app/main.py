@@ -14,8 +14,15 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import get_settings
 from backend.app.engine.graph import DebateOrchestrator
-from backend.app.models.registry import inspect_runtime_capabilities
-from backend.app.schemas import BenchmarkRunRequest, DebateRequest, DebateSession
+from backend.app.models.api_adapter import OpenAICompatibleAdapter
+from backend.app.models.registry import FREE_LLM_PRESETS, inspect_runtime_capabilities
+from backend.app.schemas import (
+    AgentRole,
+    ApiOverrideConfig,
+    BenchmarkRunRequest,
+    DebateRequest,
+    DebateSession,
+)
 from backend.app.storage import DebateRepository
 from benchmarks.experiments import run_experiment_suite
 
@@ -60,6 +67,41 @@ async def models_status() -> dict[str, Any]:
     return await inspect_runtime_capabilities()
 
 
+@app.post("/api/models/test")
+async def test_free_api_connection(cfg: ApiOverrideConfig) -> dict[str, Any]:
+    """Verify a frontend-supplied free LLM API key and preset model."""
+    allowed_urls = {p["base_url"].rstrip("/") for p in FREE_LLM_PRESETS}
+    allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
+    if cfg.base_url.rstrip("/") not in allowed_urls or cfg.model not in allowed_models:
+        raise HTTPException(
+            status_code=400,
+            detail="Only pre-defined free LLM providers and models are permitted.",
+        )
+
+    adapter = OpenAICompatibleAdapter(
+        base_url=cfg.base_url,
+        api_key=cfg.api_key,
+        model=cfg.model,
+        timeout_seconds=15.0,
+        max_retries=0,
+    )
+    try:
+        resp = await adapter.generate(
+            role=AgentRole.PROPOSER,
+            system_prompt="Reply briefly with OK.",
+            user_prompt="Health check ping.",
+            require_json=False,
+        )
+        return {
+            "ok": True,
+            "provider_id": cfg.provider_id,
+            "model": cfg.model,
+            "latency_ms": resp.latency_ms,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"API connection failed: {exc}") from exc
+
+
 @app.post("/api/debates", response_model=DebateSession)
 async def create_and_run_debate(req: DebateRequest) -> DebateSession:
     """Run a debate synchronously and return the full session payload."""
@@ -92,6 +134,7 @@ async def trigger_benchmark(req: BenchmarkRunRequest) -> dict[str, Any]:
         token_budget=req.token_budget,
         max_items_per_dataset=req.max_items_per_dataset,
         model_strategy=req.model_strategy,
+        api_config=req.api_config,
         repo=repo,
     )
 

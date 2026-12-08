@@ -162,6 +162,15 @@ class SynthesizedAnswer(BaseModel):
     caveats: list[str] = Field(default_factory=list)
 
 
+class ApiOverrideConfig(BaseModel):
+    """Per-request free LLM API configuration supplied from the frontend (never persisted with raw key)."""
+
+    provider_id: str = "groq"
+    base_url: str
+    api_key: str = ""
+    model: str
+
+
 class DebateRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=4000)
     constraints: str = ""
@@ -173,6 +182,7 @@ class DebateRequest(BaseModel):
     token_budget: int = Field(default=4500, ge=300, le=50000)
     call_budget: int = Field(default=18, ge=1, le=60)
     ground_truth_hint: str | None = None
+    api_config: ApiOverrideConfig | None = None
 
 
 class DebateMetrics(BaseModel):
@@ -208,6 +218,7 @@ class BenchmarkRunRequest(BaseModel):
     token_budget: int = Field(default=4000, ge=500, le=30000)
     max_items_per_dataset: int = Field(default=10, ge=1, le=200)
     model_strategy: ModelStrategy = ModelStrategy.SIMULATOR
+    api_config: ApiOverrideConfig | None = None
 
 
 class ExperimentSummary(BaseModel):

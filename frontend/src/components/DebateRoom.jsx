@@ -15,6 +15,7 @@ import {
   Clock,
 } from "lucide-react";
 import { runDebateRest, streamDebateWebSocket } from "../api/client";
+import FreeApiConfigCard from "./FreeApiConfigCard";
 
 const PRESETS = [
   {
@@ -64,6 +65,8 @@ export default function DebateRoom({
   onCompleted,
   modelStatus,
   setIsComputing,
+  apiConfig,
+  setApiConfig,
 }) {
   const [question, setQuestion] = useState(PRESETS[0].question);
   const [constraints, setConstraints] = useState(PRESETS[0].constraints);
@@ -129,6 +132,9 @@ export default function DebateRoom({
     setStatusLog([]);
     pushLog("Opening WebSocket execution stream...");
 
+    const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
+    const hasFrontendKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
+
     const payload = {
       question: question.trim(),
       constraints: constraints.trim(),
@@ -138,6 +144,7 @@ export default function DebateRoom({
       max_rounds: Number(maxRounds),
       token_budget: Number(tokenBudget),
       call_budget: Math.max(6, Math.floor(Number(tokenBudget) / 180)),
+      api_config: needsApi && hasFrontendKey ? apiConfig : null,
     };
 
     try {
@@ -385,6 +392,17 @@ export default function DebateRoom({
             )}
           </button>
         </form>
+
+        <FreeApiConfigCard
+          presets={modelStatus?.free_llm_presets}
+          apiConfig={apiConfig}
+          setApiConfig={setApiConfig}
+          onConfigured={() => {
+            if (modelStrategy === "simulator") {
+              setModelStrategy("api");
+            }
+          }}
+        />
 
         {/* Compact Session History */}
         <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 flex-1 min-h-[160px] flex flex-col">

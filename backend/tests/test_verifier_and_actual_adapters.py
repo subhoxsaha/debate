@@ -160,3 +160,64 @@ def test_parse_quirky_llm_confidence_and_types():
     assert _parse_confidence("high", default=0.72) == 0.72
     assert _as_str_list("single evidence string") == ["single evidence string"]
     assert _as_str_list(None) == []
+
+
+def test_free_llm_presets_enforcement_and_key_redaction(tmp_path):
+    from backend.app.schemas import ApiOverrideConfig, DebateMode, DebateRequest, DebateSession, ModelStrategy
+    from backend.app.storage import DebateRepository
+
+    client = TestClient(app)
+    status_resp = client.get("/api/models/status")
+    assert status_resp.status_code == 200
+    presets = status_resp.json()["free_llm_presets"]
+    assert any(p["id"] == "groq" for p in presets)
+    assert any(p["id"] == "gemini" for p in presets)
+
+    # Custom/unlisted URLs or paid models must be rejected
+    bad_resp = client.post(
+        "/api/models/test",
+        json={
+            "provider_id": "custom",
+            "base_url": "https://evil.example.com/v1",
+            "api_key": "secret",
+            "model": "gpt-4-expensive",
+        },
+    )
+    assert bad_resp.status_code == 400
+    assert "pre-defined free LLM" in bad_resp.json()["detail"]
+
+    # Raw API keys must be redacted before persisting to SQLite/Postgres
+    repo = DebateRepository(db_path=str(tmp_path / "redact.db"))
+    sess = DebateSession(
+        request=DebateRequest(
+            question="Test redaction",
+            mode=DebateMode.SINGLE_LLM,
+            model_strategy=ModelStrategy.API,
+            api_config=ApiOverrideConfig(
+                provider_id="groq",
+                base_url="https://api.groq.com/openai/v1",
+                api_key="gsk_super_secret_key",
+                model="llama-3.1-8b-instant",
+            ),
+        )
+    )
+    repo.save_session(sess)
+    loaded = repo.get_session(sess.session_id)
+    assert loaded is not None
+    assert loaded.request.api_config.api_key == "***"
+
+
+def test_url_and_dsn_sanitization_prevents_idna_errors():
+    from backend.app.models.api_adapter import _sanitize_base_url
+    from backend.app.storage import _clean_dsn
+
+    assert _sanitize_base_url(' "https://api.groq.com/openai/v1/" ') == "https://api.groq.com/openai/v1"
+    with pytest.raises(ValueError):
+        _sanitize_base_url("https:///v1")
+    with pytest.raises(ValueError):
+        _sanitize_base_url("https://bad..host.com/v1")
+
+    assert _clean_dsn(' "postgres://user:pass@ep-1.neon.tech/db" ') == "postgresql://user:pass@ep-1.neon.tech/db"
+    assert _clean_dsn("   ") is None
+    with pytest.raises(ValueError):
+        _clean_dsn("postgresql://user:pass@ep-...neon.tech/db")
