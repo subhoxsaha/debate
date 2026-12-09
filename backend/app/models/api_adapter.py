@@ -29,16 +29,15 @@ class OpenAICompatibleAdapter(ModelAdapter):
     def __init__(
         self,
         base_url: str | None = None,
-        api_key: str | None = None,
+        api_key: str = "",
         model: str | None = None,
         timeout_seconds: float | None = None,
         max_retries: int | None = None,
-        key_source: str = "server DEBATE_API_KEY env",
+        key_source: str = "browser Free LLM API",
     ) -> None:
         settings = get_settings()
         self.base_url = _sanitize_base_url(base_url or settings.api_base_url)
-        raw_key = api_key if api_key is not None else settings.api_key
-        cleaned_key = raw_key.strip().strip('"').strip("'").strip()
+        cleaned_key = (api_key or "").strip().strip('"').strip("'").strip()
         if cleaned_key.lower().startswith("bearer "):
             cleaned_key = cleaned_key[7:].strip()
         self.api_key = cleaned_key
@@ -89,7 +88,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
                     raise RuntimeError(
                         f"401 Unauthorized from {self.base_url} ({detail or 'invalid or missing API key'}; "
                         f"source={self.key_source}, key_prefix={prefix}). "
-                        "Verify a valid active API key in Free LLM API (or update DEBATE_API_KEY in Render)."
+                        "Check your key in the frontend Free LLM API section."
                     )
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                     await asyncio.sleep(0.6 * (2**attempt))
@@ -120,7 +119,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         )
         if not self.api_key and not is_local_host:
             raise RuntimeError(
-                "DEBATE_API_KEY is not configured for remote OpenAI-compatible endpoint."
+                "API key missing. Enter your free API key in the frontend Free LLM API section."
             )
 
         headers = {"Content-Type": "application/json"}

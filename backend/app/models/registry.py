@@ -95,8 +95,7 @@ async def inspect_runtime_capabilities() -> dict[str, Any]:
     except Exception:
         pass
 
-    is_local_api = "localhost" in settings.api_base_url or "127.0.0.1" in settings.api_base_url
-    api_ready = bool(settings.api_key) or (is_local_api and len(ollama_models) > 0)
+    api_ready = len(ollama_models) > 0
 
     return {
         "default_strategy": settings.model_strategy,
@@ -115,45 +114,41 @@ async def inspect_runtime_capabilities() -> dict[str, Any]:
             "api": api_ready,
             "hybrid": local_hf_ready and api_ready,
         },
+        "frontend_key_required": True,
         "local_model_id": settings.local_model_id,
-        "api_base_url": settings.api_base_url,
-        "api_model": settings.api_model,
         "ollama_models": ollama_models,
         "free_llm_presets": FREE_LLM_PRESETS,
     }
 
 
 class ModelRegistry:
-    """Maps agent roles to model adapters while supporting per-request free API overrides."""
+    """Maps agent roles to model adapters using frontend-supplied Free LLM API configs."""
 
     def _api_adapter_for_role(
         self,
         role: AgentRole,
         api_override: ApiOverrideConfig | None = None,
     ) -> OpenAICompatibleAdapter:
-        if api_override is not None:
-            allowed_urls = {p["base_url"].rstrip("/") for p in FREE_LLM_PRESETS}
-            allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
-            if api_override.base_url.rstrip("/") not in allowed_urls or api_override.model not in allowed_models:
-                raise ValueError("Only pre-defined free LLM providers and models are permitted.")
-            return OpenAICompatibleAdapter(
-                base_url=api_override.base_url,
-                api_key=api_override.api_key,
-                model=api_override.model,
-                key_source="browser Free LLM API",
+        if api_override is None:
+            raise ValueError(
+                "No frontend API configuration provided. Configure your key in Free LLM API."
             )
 
-        settings = get_settings()
-        role_model_map = {
-            AgentRole.PROPOSER: settings.api_proposer_model,
-            AgentRole.CRITIC: settings.api_critic_model,
-            AgentRole.RESEARCHER: settings.api_researcher_model,
-            AgentRole.ALTERNATIVE: settings.api_alternative_model,
-            AgentRole.JUDGE: settings.api_judge_model,
-            AgentRole.SYNTHESIZER: settings.api_synthesizer_model,
-        }
-        model_name = role_model_map.get(role) or settings.api_model
-        return OpenAICompatibleAdapter(model=model_name)
+        preset = next((p for p in FREE_LLM_PRESETS if p["base_url"].rstrip("/") == api_override.base_url.rstrip("/")), None)
+        allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
+        if preset is None or api_override.model not in allowed_models:
+            raise ValueError("Only pre-defined free LLM providers and models are permitted.")
+        if preset["requires_key"] and not api_override.api_key.strip():
+            raise ValueError(
+                f"API key required for {preset['name']}. Enter it in the frontend Free LLM API section."
+            )
+
+        return OpenAICompatibleAdapter(
+            base_url=api_override.base_url,
+            api_key=api_override.api_key,
+            model=api_override.model,
+            key_source="browser Free LLM API",
+        )
 
     def resolve(self, request: DebateRequest) -> dict[AgentRole, tuple[ModelAdapter, str]]:
         strategy = request.model_strategy

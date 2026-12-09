@@ -28,13 +28,18 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
   }, []);
 
   const handleRunSuite = async () => {
+    const needsApi = strategy === "api" || strategy === "hybrid";
+    const hasKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
+    if (needsApi && !hasKey) {
+      setError("No API key configured. Enter your key in Debate Room -> Free LLM API first.");
+      return;
+    }
+
     setRunning(true);
     setError("");
     setJobProgress(0.05);
     setJobStage("Submitting benchmark job...");
     try {
-      const needsApi = strategy === "api" || strategy === "hybrid";
-      const hasKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
       const job = await startBenchmarkJob({
         dataset,
         experiments: ["E1", "E2", "E3", "E4", "E5", "E6"],

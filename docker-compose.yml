@@ -28,9 +28,6 @@ services:
       PORT: "8000"
       DEBATE_POSTGRES_DSN: "postgresql://debate_ai:debate_ai_dev_password@db:5432/debate_ai"
       DEBATE_MODEL_STRATEGY: "${DEBATE_MODEL_STRATEGY:-simulator}"
-      DEBATE_API_BASE_URL: "${DEBATE_API_BASE_URL:-https://api.openai.com/v1}"
-      DEBATE_API_KEY: "${DEBATE_API_KEY:-}"
-      DEBATE_API_MODEL: "${DEBATE_API_MODEL:-gpt-4o-mini}"
       DEBATE_CORS_ORIGINS: "${DEBATE_CORS_ORIGINS:-*}"
 
 volumes:

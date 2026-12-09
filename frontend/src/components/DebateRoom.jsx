@@ -89,7 +89,7 @@ export default function DebateRoom({
     const hasFrontendKey =
       Boolean(apiConfig?.api_key?.trim()) ||
       (apiConfig?.provider_id === "ollama" && (modelStatus?.ollama_models?.length || 0) > 0);
-    if (modelStatus?.strategies_ready?.api || hasFrontendKey) {
+    if (hasFrontendKey) {
       setModelStrategy("api");
     } else if (modelStatus?.default_strategy && modelStatus.default_strategy !== "simulator") {
       setModelStrategy(modelStatus.default_strategy);
@@ -138,11 +138,10 @@ export default function DebateRoom({
     const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
     const hasFrontendKey =
       Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
-    const hasServerKey = Boolean(modelStatus?.strategies_ready?.api);
 
-    if (needsApi && !hasFrontendKey && !hasServerKey) {
+    if (needsApi && !hasFrontendKey) {
       setError(
-        "No API key configured. Open 'Free LLM API' below to paste your free Groq / Gemini / OpenRouter key, or switch Backend to Simulator."
+        "No API key configured. Open 'Free LLM API' below to enter your free Groq / Gemini / OpenRouter key, or switch Backend to Simulator."
       );
       return;
     }
@@ -355,10 +354,8 @@ export default function DebateRoom({
                 className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
               >
                 <option value="simulator">Simulator (Demo)</option>
-                <option
-                  value="api"
-                >
-                  Free External API {modelStatus?.strategies_ready?.api || apiConfig?.api_key ? "✓" : ""}
+                <option value="api">
+                  Free External API {apiConfig?.api_key?.trim() || apiConfig?.provider_id === "ollama" ? "✓" : ""}
                 </option>
                 <option
                   value="shared_local"

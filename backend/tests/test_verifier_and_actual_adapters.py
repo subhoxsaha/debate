@@ -265,3 +265,36 @@ async def test_api_adapter_strips_bearer_and_explains_401(monkeypatch: pytest.Mo
     monkeypatch.setattr(httpx, "AsyncClient", Fake401Client)
     with pytest.raises(RuntimeError, match="401 Unauthorized.*Invalid API Key"):
         await adapter.generate(role=AgentRole.PROPOSER, system_prompt="s", user_prompt="u", require_json=False)
+
+
+def test_registry_requires_frontend_api_config_never_env(monkeypatch: pytest.MonkeyPatch):
+    from backend.app.models.registry import ModelRegistry
+    from backend.app.schemas import ApiOverrideConfig, DebateMode, DebateRequest, ModelStrategy
+
+    monkeypatch.setenv("DEBATE_API_KEY", "gsk_should_never_be_used")
+    reg = ModelRegistry()
+
+    with pytest.raises(ValueError, match="No frontend API configuration"):
+        reg.resolve(
+            DebateRequest(
+                question="Test question",
+                mode=DebateMode.SINGLE_LLM,
+                model_strategy=ModelStrategy.API,
+                api_config=None,
+            )
+        )
+
+    adapters = reg.resolve(
+        DebateRequest(
+            question="Test question",
+            mode=DebateMode.SINGLE_LLM,
+            model_strategy=ModelStrategy.API,
+            api_config=ApiOverrideConfig(
+                provider_id="groq",
+                base_url="https://api.groq.com/openai/v1",
+                api_key="gsk_frontend_only",
+                model="llama-3.1-8b-instant",
+            ),
+        )
+    )
+    assert adapters[AgentRole.PROPOSER][0].api_key == "gsk_frontend_only"

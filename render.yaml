@@ -10,11 +10,5 @@ services:
         value: simulator
       - key: DEBATE_CORS_ORIGINS
         value: "*"
-      - key: DEBATE_API_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: DEBATE_API_MODEL
-        value: llama-3.1-8b-instant
-      - key: DEBATE_API_KEY
-        sync: false
       - key: DEBATE_POSTGRES_DSN
         sync: false
