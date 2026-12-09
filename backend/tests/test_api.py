@@ -80,3 +80,36 @@ def test_websocket_streaming_and_benchmark_endpoint():
     assert bench_resp.status_code == 200
     data = bench_resp.json()
     assert len(data["summaries"]) == 2
+
+    # Unmatched /api/* path must return 404, not SPA index.html
+    assert client.get("/api/does-not-exist").status_code == 404
+
+
+async def test_async_benchmark_job_endpoint():
+    import asyncio
+    import httpx
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+        job_resp = await async_client.post(
+            "/api/benchmarks/jobs",
+            json={
+                "dataset": "math",
+                "experiments": ["E1", "E6"],
+                "token_budget": 4000,
+                "max_items_per_dataset": 2,
+            },
+        )
+        assert job_resp.status_code == 200
+        job_id = job_resp.json()["job_id"]
+        final_job = None
+        for _ in range(60):
+            poll = await async_client.get(f"/api/benchmarks/jobs/{job_id}")
+            assert poll.status_code == 200
+            final_job = poll.json()
+            if final_job["status"] in ("completed", "failed"):
+                break
+            await asyncio.sleep(0.05)
+        assert final_job is not None
+        assert final_job["status"] == "completed"
+        assert len(final_job["result"]["summaries"]) == 2

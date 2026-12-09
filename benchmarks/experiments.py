@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Callable, Literal
 from uuid import uuid4
 
 from backend.app.engine.graph import DebateOrchestrator
@@ -38,6 +38,7 @@ async def run_experiment_suite(
     model_strategy: ModelStrategy = ModelStrategy.SIMULATOR,
     api_config: ApiOverrideConfig | None = None,
     use_hf: bool = False,
+    progress_callback: Callable[[float, str], None] | None = None,
     repo: DebateRepository | None = None,
 ) -> dict[str, object]:
     """Execute E1-E6 experiments across selected benchmarks and store aggregate summaries."""
@@ -50,11 +51,15 @@ async def run_experiment_suite(
     selected_exps = experiments or ["E1", "E2", "E3", "E4", "E5", "E6"]
 
     summaries: list[ExperimentSummary] = []
+    total_steps = max(1, len(target_datasets) * len(selected_exps))
+    completed_steps = 0
 
     for ds_name in target_datasets:
         items = load_benchmark_dataset(ds_name, limit=max_items_per_dataset, use_hf=use_hf)
         for exp_id in selected_exps:
             sys_name, mode, max_rounds = EXPERIMENT_SPECS[exp_id]
+            if progress_callback is not None:
+                progress_callback(completed_steps / total_steps, f"Running {exp_id} on {ds_name.upper()}...")
             sessions: list[DebateSession] = []
             gts: list[str] = []
             for item in items:
@@ -82,6 +87,9 @@ async def run_experiment_suite(
                 token_budget=token_budget,
             )
             summaries.append(summary)
+            completed_steps += 1
+            if progress_callback is not None:
+                progress_callback(completed_steps / total_steps, f"Finished {exp_id} on {ds_name.upper()}")
 
     # Also compute overall macro-average across datasets per experiment if multiple datasets run
     if len(target_datasets) > 1:

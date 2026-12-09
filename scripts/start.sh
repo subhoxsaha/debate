@@ -22,4 +22,4 @@ if [ -z "$UVICORN_BIN" ]; then
 fi
 
 echo "Starting DEBATE AI unified server on http://0.0.0.0:${PORT:-8000}"
-exec "$UVICORN_BIN" backend.app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+exec "$UVICORN_BIN" backend.app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips="*"

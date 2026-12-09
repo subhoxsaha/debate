@@ -66,6 +66,7 @@ export default function DebateRoom({
   setLiveArgs,
   onCompleted,
   modelStatus,
+  health,
   setIsComputing,
   apiConfig,
   setApiConfig,
@@ -81,6 +82,20 @@ export default function DebateRoom({
 
   const [showMobileOptions, setShowMobileOptions] = useState(false);
   const [showMobileSessions, setShowMobileSessions] = useState(false);
+  const [autoSelectedStrategy, setAutoSelectedStrategy] = useState(false);
+
+  useEffect(() => {
+    if (autoSelectedStrategy || !modelStatus) return;
+    const hasFrontendKey =
+      Boolean(apiConfig?.api_key?.trim()) ||
+      (apiConfig?.provider_id === "ollama" && (modelStatus?.ollama_models?.length || 0) > 0);
+    if (modelStatus?.strategies_ready?.api || hasFrontendKey) {
+      setModelStrategy("api");
+    } else if (modelStatus?.default_strategy && modelStatus.default_strategy !== "simulator") {
+      setModelStrategy(modelStatus.default_strategy);
+    }
+    setAutoSelectedStrategy(true);
+  }, [modelStatus, apiConfig, autoSelectedStrategy]);
 
   const [activePhase, setActivePhase] = useState(null);
   const [phaseLabel, setPhaseLabel] = useState("");
@@ -157,7 +172,9 @@ export default function DebateRoom({
       streamDebateWebSocket(
         payload,
         (msg) => {
-          if (msg.type === "session_started") {
+          if (msg.type === "heartbeat") {
+            return;
+          } else if (msg.type === "session_started") {
             pushLog(`Session ${msg.data.session_id} initialized.`);
           } else if (msg.type === "phase_started") {
             setActivePhase(msg.data.phase);
@@ -329,12 +346,24 @@ export default function DebateRoom({
                 onChange={(e) => setModelStrategy(e.target.value)}
                 className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
               >
-                <option value="simulator">Simulator</option>
-                <option value="shared_local">
-                  RTX 2050 4-bit {modelStatus?.strategies_ready?.shared_local ? "✓" : ""}
+                <option value="simulator">Simulator (Demo)</option>
+                <option
+                  value="api"
+                >
+                  Free External API {modelStatus?.strategies_ready?.api || apiConfig?.api_key ? "✓" : ""}
                 </option>
-                <option value="hybrid">Hybrid Local+API</option>
-                <option value="api">Free External API</option>
+                <option
+                  value="shared_local"
+                  disabled={!modelStatus?.strategies_ready?.shared_local}
+                >
+                  RTX 2050 4-bit {modelStatus?.strategies_ready?.shared_local ? "✓" : "(Local GPU)"}
+                </option>
+                <option
+                  value="hybrid"
+                  disabled={!modelStatus?.strategies_ready?.shared_local}
+                >
+                  Hybrid Local+API {modelStatus?.strategies_ready?.shared_local ? "" : "(Local GPU)"}
+                </option>
               </select>
             </div>
           </div>
@@ -676,6 +705,16 @@ export default function DebateRoom({
             </div>
           )}
         </section>
+
+        {health?.storage_warning && (
+          <div
+            role="status"
+            className="rounded-xl border border-zinc-700 bg-zinc-950 p-2.5 text-[11px] font-mono text-zinc-300 flex items-center gap-2"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{health.storage_warning}</span>
+          </div>
+        )}
 
         {error && (
           <div

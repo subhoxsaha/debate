@@ -63,6 +63,27 @@ export async function runBenchmarks(payload) {
   return res.json();
 }
 
+export async function startBenchmarkJob(payload) {
+  const res = await fetch(`${API_BASE}/api/benchmarks/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Failed to start benchmark job");
+  }
+  return res.json();
+}
+
+export async function getBenchmarkJob(jobId) {
+  const res = await fetch(`${API_BASE}/api/benchmarks/jobs/${jobId}`);
+  if (!res.ok) {
+    throw new Error("Failed to check benchmark job status");
+  }
+  return res.json();
+}
+
 export async function listBenchmarkRuns() {
   const res = await fetch(`${API_BASE}/api/benchmarks/runs`);
   if (!res.ok) throw new Error("Failed to load benchmark runs");

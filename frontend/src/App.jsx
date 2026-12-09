@@ -175,6 +175,7 @@ export default function App() {
             setLiveArgs={setLiveArgs}
             onCompleted={refreshData}
             modelStatus={modelStatus}
+            health={health}
             setIsComputing={setIsComputing}
             apiConfig={apiConfig}
             setApiConfig={setApiConfig}

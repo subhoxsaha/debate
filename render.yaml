@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: debate-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/ready
+    envVars:
+      - key: DEBATE_MODEL_STRATEGY
+        value: simulator
+      - key: DEBATE_CORS_ORIGINS
+        value: "*"
+      - key: DEBATE_API_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: DEBATE_API_MODEL
+        value: llama-3.1-8b-instant
+      - key: DEBATE_API_KEY
+        sync: false
+      - key: DEBATE_POSTGRES_DSN
+        sync: false

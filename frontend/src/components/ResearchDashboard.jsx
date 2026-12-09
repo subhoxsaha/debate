@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FlaskConical, Play, Loader2, AlertTriangle } from "lucide-react";
-import { listBenchmarkRuns, runBenchmarks } from "../api/client";
+import { getBenchmarkJob, listBenchmarkRuns, startBenchmarkJob } from "../api/client";
 import { cn } from "../lib/cn";
 
 export default function ResearchDashboard({ modelStatus, apiConfig }) {
@@ -9,6 +9,8 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
   const [budget, setBudget] = useState(4000);
   const [limit, setLimit] = useState(8);
   const [running, setRunning] = useState(false);
+  const [jobProgress, setJobProgress] = useState(0);
+  const [jobStage, setJobStage] = useState("");
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState("");
 
@@ -28,10 +30,12 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
   const handleRunSuite = async () => {
     setRunning(true);
     setError("");
+    setJobProgress(0.05);
+    setJobStage("Submitting benchmark job...");
     try {
       const needsApi = strategy === "api" || strategy === "hybrid";
       const hasKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
-      const res = await runBenchmarks({
+      const job = await startBenchmarkJob({
         dataset,
         experiments: ["E1", "E2", "E3", "E4", "E5", "E6"],
         token_budget: Number(budget),
@@ -39,11 +43,25 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
         model_strategy: strategy,
         api_config: needsApi && hasKey ? apiConfig : null,
       });
-      setRuns((prev) => [res, ...prev]);
+
+      while (true) {
+        await new Promise((r) => setTimeout(r, 750));
+        const status = await getBenchmarkJob(job.job_id);
+        setJobProgress(status.progress || 0);
+        setJobStage(status.stage || "Running...");
+        if (status.status === "completed") {
+          setRuns((prev) => [status.result, ...prev]);
+          break;
+        }
+        if (status.status === "failed") {
+          throw new Error(status.error || "Benchmark job failed");
+        }
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setRunning(false);
+      setJobStage("");
     }
   };
 
@@ -79,12 +97,20 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
               onChange={(e) => setStrategy(e.target.value)}
               className="rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
-              <option value="simulator">Simulator (Offline)</option>
-              <option value="shared_local">
-                RTX 2050 4-bit {modelStatus?.strategies_ready?.shared_local ? "✓" : ""}
+              <option value="simulator">Simulator (Demo)</option>
+              <option value="api">Free External API</option>
+              <option
+                value="shared_local"
+                disabled={!modelStatus?.strategies_ready?.shared_local}
+              >
+                RTX 2050 4-bit {modelStatus?.strategies_ready?.shared_local ? "✓" : "(Local GPU)"}
               </option>
-              <option value="api">External API</option>
-              <option value="hybrid">Hybrid Local + API</option>
+              <option
+                value="hybrid"
+                disabled={!modelStatus?.strategies_ready?.shared_local}
+              >
+                Hybrid Local + API {modelStatus?.strategies_ready?.shared_local ? "" : "(Local GPU)"}
+              </option>
             </select>
           </div>
 
@@ -161,15 +187,23 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
         <div
           role="status"
           aria-live="polite"
-          className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 flex items-center justify-between shimmer-bar animate-fade-in"
+          className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 space-y-2 shimmer-bar animate-fade-in"
         >
-          <div className="flex items-center gap-2.5 text-xs text-zinc-200 font-mono">
-            <Loader2 className="w-4 h-4 animate-spin text-white" />
-            <span>Evaluating E1–E6 across {dataset.toUpperCase()} ({strategy})...</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-zinc-200 font-mono">
+              <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
+              <span>{jobStage || `Evaluating E1–E6 across ${dataset.toUpperCase()}...`}</span>
+            </div>
+            <span className="text-[11px] font-mono tabular-nums text-zinc-300">
+              {Math.round(jobProgress * 100)}%
+            </span>
           </div>
-          <span className="text-[11px] font-mono tabular-nums text-zinc-400">
-            Budget {budget} tok
-          </span>
+          <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
+            <div
+              className="h-full w-full bg-white origin-left transition-transform duration-200 ease-out"
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0.05, jobProgress))})` }}
+            />
+          </div>
         </div>
       )}
 
