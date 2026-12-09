@@ -117,9 +117,11 @@ export default function FreeApiConfigCard({
   const detectedProviderMismatch = (() => {
     const k = (apiConfig.api_key || "").trim();
     if (!k) return null;
-    if (k.startsWith("AIza") && selectedProvider.id !== "gemini") return "gemini";
-    if (k.startsWith("gsk_") && selectedProvider.id !== "groq") return "groq";
-    if (k.startsWith("sk-or-") && selectedProvider.id !== "openrouter") return "openrouter";
+    if (k.startsWith("AIza") && selectedProvider.id !== "gemini") return { type: "switch", target: "gemini" };
+    if (k.startsWith("gsk_") && selectedProvider.id !== "groq") return { type: "switch", target: "groq" };
+    if (k.startsWith("sk-or-") && selectedProvider.id !== "openrouter") return { type: "switch", target: "openrouter" };
+    if (k.startsWith("hf_")) return { type: "unsupported", label: "HuggingFace token (hf_...)" };
+    if (k.startsWith("sk-") && !k.startsWith("sk-or-")) return { type: "unsupported", label: "OpenAI key (sk-...)" };
     return null;
   })();
 
@@ -268,16 +270,26 @@ export default function FreeApiConfigCard({
 
           {detectedProviderMismatch && (
             <div className="rounded border border-zinc-500 bg-black px-2.5 py-1.5 text-[11px] text-zinc-200 flex items-center justify-between gap-2">
-              <span className="text-pretty">
-                Key prefix matches <strong className="uppercase">{detectedProviderMismatch}</strong>, not {selectedProvider.id}.
-              </span>
-              <button
-                type="button"
-                onClick={() => handleProviderChange(detectedProviderMismatch)}
-                className="px-2 py-0.5 rounded bg-white text-black font-mono text-[10px] font-semibold shrink-0"
-              >
-                Switch
-              </button>
+              {detectedProviderMismatch.type === "switch" ? (
+                <>
+                  <span className="text-pretty">
+                    Key prefix matches{" "}
+                    <strong className="uppercase">{detectedProviderMismatch.target}</strong>, not{" "}
+                    {selectedProvider.id}.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleProviderChange(detectedProviderMismatch.target)}
+                    className="px-2 py-0.5 rounded bg-white text-black font-mono text-[10px] font-semibold shrink-0"
+                  >
+                    Switch
+                  </button>
+                </>
+              ) : (
+                <span className="text-pretty">
+                  {detectedProviderMismatch.label} won&apos;t work with {selectedProvider.name}. Use a free Groq (<code>gsk_</code>), Gemini (<code>AIza</code>), or OpenRouter (<code>sk-or-</code>) key.
+                </span>
+              )}
             </div>
           )}
 

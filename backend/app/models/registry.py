@@ -140,6 +140,7 @@ class ModelRegistry:
                 base_url=api_override.base_url,
                 api_key=api_override.api_key,
                 model=api_override.model,
+                key_source="browser Free LLM API",
             )
 
         settings = get_settings()

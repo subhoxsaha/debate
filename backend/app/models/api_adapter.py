@@ -33,6 +33,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         model: str | None = None,
         timeout_seconds: float | None = None,
         max_retries: int | None = None,
+        key_source: str = "server DEBATE_API_KEY env",
     ) -> None:
         settings = get_settings()
         self.base_url = _sanitize_base_url(base_url or settings.api_base_url)
@@ -41,6 +42,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         if cleaned_key.lower().startswith("bearer "):
             cleaned_key = cleaned_key[7:].strip()
         self.api_key = cleaned_key
+        self.key_source = key_source
         self.model = (model or settings.api_model).strip()
         self.timeout_seconds = timeout_seconds or settings.api_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.api_max_retries
@@ -83,9 +85,11 @@ class OpenAICompatibleAdapter(ModelAdapter):
                         detail = str(err_body.get("error", {}).get("message") or err_body.get("message") or "")
                     except Exception:
                         detail = resp.text[:200]
+                    prefix = f"{self.api_key[:4]}..." if len(self.api_key) >= 4 else "empty"
                     raise RuntimeError(
-                        f"401 Unauthorized from {self.base_url} ({detail or 'invalid or missing API key'}). "
-                        "Verify your API key matches the selected provider in Free LLM API."
+                        f"401 Unauthorized from {self.base_url} ({detail or 'invalid or missing API key'}; "
+                        f"source={self.key_source}, key_prefix={prefix}). "
+                        "Verify a valid active API key in Free LLM API (or update DEBATE_API_KEY in Render)."
                     )
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                     await asyncio.sleep(0.6 * (2**attempt))

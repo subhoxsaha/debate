@@ -94,6 +94,7 @@ async def test_free_api_connection(cfg: ApiOverrideConfig) -> dict[str, Any]:
         model=cfg.model,
         timeout_seconds=15.0,
         max_retries=0,
+        key_source="browser Free LLM API",
     )
     try:
         resp = await adapter.generate(
