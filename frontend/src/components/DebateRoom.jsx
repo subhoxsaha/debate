@@ -135,6 +135,18 @@ export default function DebateRoom({
     e.preventDefault();
     if (!question.trim() || running) return;
 
+    const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
+    const hasFrontendKey =
+      Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
+    const hasServerKey = Boolean(modelStatus?.strategies_ready?.api);
+
+    if (needsApi && !hasFrontendKey && !hasServerKey) {
+      setError(
+        "No API key configured. Open 'Free LLM API' below to paste your free Groq / Gemini / OpenRouter key, or switch Backend to Simulator."
+      );
+      return;
+    }
+
     setRunning(true);
     setIsComputing?.(true);
     setError("");
@@ -150,10 +162,6 @@ export default function DebateRoom({
     setVerificationChecks([]);
     setStatusLog([]);
     pushLog("Opening WebSocket execution stream...");
-
-    const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
-    const hasFrontendKey =
-      Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
 
     const payload = {
       question: question.trim(),

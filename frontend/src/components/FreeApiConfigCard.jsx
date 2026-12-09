@@ -104,14 +104,24 @@ export default function FreeApiConfigCard({
   const handleKeyChange = (val) => {
     setTestResult(null);
     setTestError("");
+    const cleaned = val.replace(/^bearer\s+/i, "").trim();
     setApiConfig({
       ...apiConfig,
       provider_id: selectedProvider.id,
       base_url: selectedProvider.base_url,
       model: apiConfig.model || selectedProvider.models[0].id,
-      api_key: val,
+      api_key: cleaned,
     });
   };
+
+  const detectedProviderMismatch = (() => {
+    const k = (apiConfig.api_key || "").trim();
+    if (!k) return null;
+    if (k.startsWith("AIza") && selectedProvider.id !== "gemini") return "gemini";
+    if (k.startsWith("gsk_") && selectedProvider.id !== "groq") return "groq";
+    if (k.startsWith("sk-or-") && selectedProvider.id !== "openrouter") return "openrouter";
+    return null;
+  })();
 
   const handleTest = async () => {
     setTesting(true);
@@ -253,6 +263,21 @@ export default function FreeApiConfigCard({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {detectedProviderMismatch && (
+            <div className="rounded border border-zinc-500 bg-black px-2.5 py-1.5 text-[11px] text-zinc-200 flex items-center justify-between gap-2">
+              <span className="text-pretty">
+                Key prefix matches <strong className="uppercase">{detectedProviderMismatch}</strong>, not {selectedProvider.id}.
+              </span>
+              <button
+                type="button"
+                onClick={() => handleProviderChange(detectedProviderMismatch)}
+                className="px-2 py-0.5 rounded bg-white text-black font-mono text-[10px] font-semibold shrink-0"
+              >
+                Switch
+              </button>
             </div>
           )}
 

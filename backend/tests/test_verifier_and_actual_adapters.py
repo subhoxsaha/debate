@@ -237,3 +237,31 @@ def test_repository_falls_back_gracefully_on_bad_postgres_dsn(tmp_path):
     assert repo.backend == "sqlite"
     assert repo.postgres_error is not None
     assert repo.ping() is True
+
+
+@pytest.mark.asyncio
+async def test_api_adapter_strips_bearer_and_explains_401(monkeypatch: pytest.MonkeyPatch):
+    adapter = OpenAICompatibleAdapter(
+        base_url="https://api.groq.com/openai/v1",
+        api_key="Bearer gsk_test_123",
+        model="llama-3.1-8b-instant",
+    )
+    assert adapter.api_key == "gsk_test_123"
+
+    class Fake401Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            req = httpx.Request("POST", url)
+            return httpx.Response(401, json={"error": {"message": "Invalid API Key"}}, request=req)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Fake401Client)
+    with pytest.raises(RuntimeError, match="401 Unauthorized.*Invalid API Key"):
+        await adapter.generate(role=AgentRole.PROPOSER, system_prompt="s", user_prompt="u", require_json=False)

@@ -37,7 +37,10 @@ class OpenAICompatibleAdapter(ModelAdapter):
         settings = get_settings()
         self.base_url = _sanitize_base_url(base_url or settings.api_base_url)
         raw_key = api_key if api_key is not None else settings.api_key
-        self.api_key = raw_key.strip().strip('"').strip("'")
+        cleaned_key = raw_key.strip().strip('"').strip("'").strip()
+        if cleaned_key.lower().startswith("bearer "):
+            cleaned_key = cleaned_key[7:].strip()
+        self.api_key = cleaned_key
         self.model = (model or settings.api_model).strip()
         self.timeout_seconds = timeout_seconds or settings.api_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.api_max_retries
@@ -72,6 +75,17 @@ class OpenAICompatibleAdapter(ModelAdapter):
                     use_response_format = False
                     resp = await client.post(
                         f"{self.base_url}/chat/completions", headers=headers, json=payload
+                    )
+                if resp.status_code == 401:
+                    detail = ""
+                    try:
+                        err_body = resp.json()
+                        detail = str(err_body.get("error", {}).get("message") or err_body.get("message") or "")
+                    except Exception:
+                        detail = resp.text[:200]
+                    raise RuntimeError(
+                        f"401 Unauthorized from {self.base_url} ({detail or 'invalid or missing API key'}). "
+                        "Verify your API key matches the selected provider in Free LLM API."
                     )
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                     await asyncio.sleep(0.6 * (2**attempt))
