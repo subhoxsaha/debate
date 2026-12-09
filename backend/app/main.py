@@ -160,8 +160,8 @@ async def cancel_debate_job(job_id: str) -> DebateJobRecord:
 
 
 @app.get("/api/debates", response_model=list[DebateSession])
-async def list_debates(limit: int = 20) -> list[DebateSession]:
-    return repo.list_sessions(limit=limit)
+async def list_debates(limit: int = 15, offset: int = 0) -> list[DebateSession]:
+    return repo.list_sessions(limit=limit, offset=offset)
 
 
 @app.get("/api/debates/{session_id}", response_model=DebateSession)

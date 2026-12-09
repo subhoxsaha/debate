@@ -98,11 +98,17 @@ export default function App() {
       <header className="border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur shrink-0 z-30">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-11 sm:h-14 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <img
-              src="/app-icon.png"
-              alt="DEBATE AI logo"
-              className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-cover shadow-sm border border-zinc-700/80"
-            />
+            <picture>
+              <source srcSet="/app-icon.webp" type="image/webp" />
+              <img
+                src="/app-icon.png"
+                alt="DEBATE AI logo"
+                width={32}
+                height={32}
+                decoding="async"
+                className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-cover shadow-sm border border-zinc-700/80"
+              />
+            </picture>
             <div className="leading-tight">
               <h1 className="text-xs sm:text-sm font-semibold text-white text-balance">
                 DEBATE AI

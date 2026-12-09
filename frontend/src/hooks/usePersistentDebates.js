@@ -22,6 +22,7 @@ import {
 const WATCHED_JOB_KEY = "debate_ai_watched_job_id";
 const WATCHED_SESSION_KEY = "debate_ai_watched_session_id";
 const WATCHED_BENCH_KEY = "debate_ai_watched_bench_job_id";
+const HISTORY_PAGE_SIZE = 15;
 
 function readStorage(key) {
   try {
@@ -52,6 +53,10 @@ function formatTime() {
 export function usePersistentDebates(apiConfig) {
   const [session, setSession] = useState(null);
   const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingSessionId, setLoadingSessionId] = useState(null);
   const [debateJobs, setDebateJobs] = useState([]);
   const [watchedJobId, setWatchedJobId] = useState(() => readStorage(WATCHED_JOB_KEY));
   const [watchedJob, setWatchedJob] = useState(null);
@@ -108,7 +113,7 @@ export function usePersistentDebates(apiConfig) {
       const [h, ms, hist, arms, dJobs, bJobs, bRuns] = await Promise.all([
         fetchHealth().catch(() => null),
         fetchModelStatus().catch(() => null),
-        listDebates(25).catch(() => []),
+        listDebates(HISTORY_PAGE_SIZE, 0).catch(() => null),
         listPolicyArms().catch(() => []),
         listDebateJobs(30).catch(() => []),
         listBenchmarkJobs(20).catch(() => []),
@@ -116,7 +121,14 @@ export function usePersistentDebates(apiConfig) {
       ]);
       if (h) setHealth(h);
       if (ms) setModelStatus(ms);
-      setHistory(Array.isArray(hist) ? hist : []);
+      if (Array.isArray(hist)) {
+        setHistory((prev) => {
+          if (prev.length <= HISTORY_PAGE_SIZE) return hist;
+          const seen = new Set(hist.map((x) => x.session_id));
+          return [...hist, ...prev.filter((x) => !seen.has(x.session_id))];
+        });
+        setHasMoreHistory(hist.length >= HISTORY_PAGE_SIZE);
+      }
       setPolicyArms(Array.isArray(arms) ? arms : []);
       setDebateJobs(Array.isArray(dJobs) ? dJobs : []);
       setBenchmarkJobs(Array.isArray(bJobs) ? bJobs : []);
@@ -124,8 +136,29 @@ export function usePersistentDebates(apiConfig) {
       return { dJobs: dJobs || [], hist: hist || [], bJobs: bJobs || [] };
     } catch {
       return null;
+    } finally {
+      setHistoryLoading(false);
     }
   }, []);
+
+  const loadMoreHistory = useCallback(async () => {
+    if (loadingMoreHistory || !hasMoreHistory) return;
+    setLoadingMoreHistory(true);
+    try {
+      const more = await listDebates(HISTORY_PAGE_SIZE, history.length);
+      if (Array.isArray(more)) {
+        setHistory((prev) => {
+          const seen = new Set(prev.map((x) => x.session_id));
+          return [...prev, ...more.filter((x) => !seen.has(x.session_id))];
+        });
+        setHasMoreHistory(more.length >= HISTORY_PAGE_SIZE);
+      }
+    } catch {
+      // Ignore transient pagination error
+    } finally {
+      setLoadingMoreHistory(false);
+    }
+  }, [hasMoreHistory, history.length, loadingMoreHistory]);
 
   const handleStreamEvent = useCallback(
     (msg) => {
@@ -362,6 +395,7 @@ export function usePersistentDebates(apiConfig) {
           hydrateFromJob(targetJob);
         }
       } else if (savedSessionId) {
+        setLoadingSessionId(savedSessionId);
         try {
           const savedSess = await getDebateSession(savedSessionId);
           if (!cancelled && savedSess) {
@@ -373,6 +407,8 @@ export function usePersistentDebates(apiConfig) {
           }
         } catch {
           // Ignore missing historical session
+        } finally {
+          if (!cancelled) setLoadingSessionId(null);
         }
       }
     })();
@@ -538,22 +574,50 @@ export function usePersistentDebates(apiConfig) {
   );
 
   const selectHistorySession = useCallback(
-    (s) => {
+    async (s) => {
       closeStream();
       setTransportMode("idle");
       setWatchedJob(null);
       setWatchedJobId("");
       writeStorage(WATCHED_JOB_KEY, "");
       writeStorage(WATCHED_SESSION_KEY, s.session_id);
-      setSession(s);
-      setLiveArgs(s.rounds?.flatMap((r) => r.arguments || []) || []);
-      setSubmittedPrompt(null);
-      setLiveSelection(s.selection || null);
-      setFallbackNotices(s.metrics?.fallbacks_used || []);
-      setActivePhase(s.status === "completed" ? "synthesize" : null);
-      setPhaseLabel(s.status === "completed" ? "Completed" : s.status || "");
+      setLoadingSessionId(s.session_id);
       setThinkingAgent(null);
-      setError(s.status === "failed" || s.status === "cancelled" ? s.error || "" : "");
+      setStatusLog([]);
+      setSubmittedPrompt({
+        question: s.request.question,
+        constraints: s.request.constraints || "",
+        mode: s.request.mode,
+        modelStrategy: s.request.model_strategy,
+        sessionId: s.session_id,
+      });
+
+      const applySession = (loaded) => {
+        setSession(loaded);
+        setLiveArgs(loaded.rounds?.flatMap((r) => r.arguments || []) || []);
+        setLiveSelection(loaded.selection || null);
+        setFallbackNotices(loaded.metrics?.fallbacks_used || []);
+        setActivePhase(loaded.status === "completed" ? "synthesize" : null);
+        setPhaseLabel(loaded.status === "completed" ? "Completed" : loaded.status || "");
+        setError(loaded.status === "failed" || loaded.status === "cancelled" ? loaded.error || "" : "");
+      };
+
+      // Hydrate immediately if rounds are already present, then refresh from backend cleanly
+      if (s.rounds?.length > 0) {
+        applySession(s);
+      } else {
+        setSession(null);
+        setLiveArgs([]);
+      }
+
+      try {
+        const fresh = await getDebateSession(s.session_id);
+        applySession(fresh);
+      } catch {
+        applySession(s);
+      } finally {
+        setLoadingSessionId((prev) => (prev === s.session_id ? null : prev));
+      }
     },
     [closeStream]
   );
@@ -720,6 +784,10 @@ export function usePersistentDebates(apiConfig) {
     // Session & live stream state
     session,
     history,
+    historyLoading,
+    loadingMoreHistory,
+    hasMoreHistory,
+    loadingSessionId,
     debateJobs,
     watchedJob,
     liveArgs,
@@ -749,6 +817,7 @@ export function usePersistentDebates(apiConfig) {
     cancelJob,
     selectJob,
     selectHistorySession,
+    loadMoreHistory,
     resetForNewDebate,
     refreshWorkspace,
     // Benchmarks

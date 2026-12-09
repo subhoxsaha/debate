@@ -43,8 +43,8 @@ export async function testFreeApiConfig(cfg) {
   );
 }
 
-export async function listDebates(limit = 25) {
-  return requestJson(`${API_BASE}/api/debates?limit=${limit}`);
+export async function listDebates(limit = 15, offset = 0) {
+  return requestJson(`${API_BASE}/api/debates?limit=${limit}&offset=${offset}`);
 }
 
 export async function getDebateSession(sessionId) {

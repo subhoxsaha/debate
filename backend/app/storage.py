@@ -234,11 +234,11 @@ class DebateRepository:
             return None
         return DebateSession.model_validate_json(row["payload_json"])
 
-    def list_sessions(self, limit: int = 25) -> list[DebateSession]:
+    def list_sessions(self, limit: int = 25, offset: int = 0) -> list[DebateSession]:
         with self._connect() as conn:
             rows = conn.execute(
-                self._p("SELECT payload_json FROM debate_sessions ORDER BY created_at DESC LIMIT ?"),
-                (limit,),
+                self._p("SELECT payload_json FROM debate_sessions ORDER BY created_at DESC LIMIT ? OFFSET ?"),
+                (limit, offset),
             ).fetchall()
         return [DebateSession.model_validate_json(r["payload_json"]) for r in rows]
 

@@ -66,6 +66,10 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
   const {
     session,
     history,
+    historyLoading,
+    loadingMoreHistory,
+    hasMoreHistory,
+    loadingSessionId,
     debateJobs,
     watchedJob,
     liveArgs,
@@ -89,6 +93,7 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
     cancelJob,
     selectJob,
     selectHistorySession,
+    loadMoreHistory,
     resetForNewDebate,
     apiConfig,
   } = workspace;
@@ -243,7 +248,7 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
   const tokenRatio = Math.min(1, shownTokens / Math.max(1, Number(tokenBudget)));
   const currentPhaseIdx = PIPELINE_PHASES.findIndex((p) => p.id === activePhase);
   const isQueuedView = watchedJob?.status === "queued";
-  const hasConversation = Boolean(activePrompt || displayedArgs.length > 0 || running);
+  const hasConversation = Boolean(activePrompt || displayedArgs.length > 0 || running || loadingSessionId);
 
   return (
     <div className="flex flex-1 min-h-0 gap-3 relative">
@@ -320,34 +325,84 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
             </div>
           )}
 
-          {pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
+          {historyLoading && pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
+            <div className="space-y-2 py-1" aria-label="Loading previous chats">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-zinc-900 bg-black/70 px-2.5 py-2.5 space-y-1.5 animate-pulse"
+                >
+                  <div className="h-3 w-4/5 rounded bg-zinc-800" />
+                  <div className="flex justify-between">
+                    <div className="h-2.5 w-14 rounded bg-zinc-900" />
+                    <div className="h-2.5 w-10 rounded bg-zinc-900" />
+                  </div>
+                </div>
+              ))}
+              <p className="text-[10px] font-mono text-zinc-500 text-center pt-1">
+                Loading previous chats...
+              </p>
+            </div>
+          ) : pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
             <p className="text-xs text-zinc-600 py-8 text-center text-pretty">
               No saved debates yet.
             </p>
           ) : (
-            pastSessions.map((item) => {
-              const selected = session?.session_id === item.session_id && !running;
-              return (
+            <>
+              {pastSessions.map((item) => {
+                const selected = session?.session_id === item.session_id && !running;
+                const isItemLoading = loadingSessionId === item.session_id;
+                return (
+                  <button
+                    key={item.session_id}
+                    onClick={() => selectHistorySession(item)}
+                    className={cn(
+                      "w-full text-left rounded-lg border px-2.5 py-2 transition-transform duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
+                      selected || isItemLoading
+                        ? "border-white bg-zinc-900 text-white"
+                        : "border-zinc-900 bg-black/70 hover:border-zinc-700 text-zinc-300"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-medium line-clamp-1">
+                        {item.request.question}
+                      </span>
+                      {isItemLoading && (
+                        <Loader2 className="w-3 h-3 animate-spin text-white shrink-0" />
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-1">
+                      <span>{item.request.mode}</span>
+                      <span>
+                        {isItemLoading
+                          ? "Loading..."
+                          : item.status !== "completed"
+                          ? item.status.toUpperCase()
+                          : `${item.metrics.total_tokens} tok`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {hasMoreHistory && (
                 <button
-                  key={item.session_id}
-                  onClick={() => selectHistorySession(item)}
-                  className={cn(
-                    "w-full text-left rounded-lg border px-2.5 py-2 transition-transform duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
-                    selected
-                      ? "border-white bg-zinc-900 text-white"
-                      : "border-zinc-900 bg-black/70 hover:border-zinc-700 text-zinc-300"
-                  )}
+                  type="button"
+                  onClick={loadMoreHistory}
+                  disabled={loadingMoreHistory}
+                  className="w-full rounded-lg border border-zinc-800 bg-black hover:border-zinc-600 py-1.5 text-[10px] font-mono text-zinc-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
-                  <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
-                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-1">
-                    <span>{item.request.mode}</span>
-                    <span>
-                      {item.status !== "completed" ? item.status.toUpperCase() : `${item.metrics.total_tokens} tok`}
-                    </span>
-                  </div>
+                  {loadingMoreHistory ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Loading older chats...</span>
+                    </>
+                  ) : (
+                    <span>Load older chats</span>
+                  )}
                 </button>
-              );
-            })
+              )}
+            </>
           )}
         </div>
       </aside>
@@ -489,30 +544,69 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
                 </button>
               </div>
             ))}
-            {pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
+            {historyLoading && pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
+              <div className="space-y-1.5 py-1" aria-label="Loading previous chats">
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-zinc-800 bg-black px-2.5 py-2 space-y-1 animate-pulse"
+                  >
+                    <div className="h-3 w-4/5 rounded bg-zinc-800" />
+                    <div className="h-2.5 w-1/3 rounded bg-zinc-900" />
+                  </div>
+                ))}
+              </div>
+            ) : pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
               <p className="text-xs text-zinc-500 py-2 text-center">No saved sessions.</p>
             ) : (
-              pastSessions.map((item) => (
-                <button
-                  key={item.session_id}
-                  onClick={() => {
-                    selectHistorySession(item);
-                    setShowSessionsDrawer(false);
-                  }}
-                  className={cn(
-                    "w-full text-left rounded-lg border px-2.5 py-2",
-                    session?.session_id === item.session_id && !running
-                      ? "border-white bg-zinc-900 text-white"
-                      : "border-zinc-800 bg-black text-zinc-300"
-                  )}
-                >
-                  <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
-                  <div className="flex justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-0.5">
-                    <span>{item.request.mode}</span>
-                    <span>{item.metrics.total_tokens} tok</span>
-                  </div>
-                </button>
-              ))
+              <>
+                {pastSessions.map((item) => {
+                  const isItemLoading = loadingSessionId === item.session_id;
+                  return (
+                    <button
+                      key={item.session_id}
+                      onClick={() => {
+                        selectHistorySession(item);
+                        setShowSessionsDrawer(false);
+                      }}
+                      className={cn(
+                        "w-full text-left rounded-lg border px-2.5 py-2",
+                        (session?.session_id === item.session_id && !running) || isItemLoading
+                          ? "border-white bg-zinc-900 text-white"
+                          : "border-zinc-800 bg-black text-zinc-300"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-medium line-clamp-1">
+                          {item.request.question}
+                        </span>
+                        {isItemLoading && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                      </div>
+                      <div className="flex justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-0.5">
+                        <span>{item.request.mode}</span>
+                        <span>{isItemLoading ? "Loading..." : `${item.metrics.total_tokens} tok`}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+                {hasMoreHistory && (
+                  <button
+                    type="button"
+                    onClick={loadMoreHistory}
+                    disabled={loadingMoreHistory}
+                    className="w-full rounded-lg border border-zinc-800 bg-black py-1.5 text-[10px] font-mono text-zinc-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {loadingMoreHistory ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Loading older chats...</span>
+                      </>
+                    ) : (
+                      <span>Load older chats</span>
+                    )}
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -785,6 +879,30 @@ export default function DebateRoom({ workspace, onOpenSettings }) {
                   Open API Settings
                 </button>
               )}
+            </div>
+          )}
+
+          {/* Previous Chat Thread Loading Skeleton */}
+          {loadingSessionId && displayedArgs.length === 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="space-y-2.5 animate-fade-in"
+            >
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 flex items-center gap-2 text-xs font-mono text-zinc-300">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-white shrink-0" />
+                <span>Loading previous chat history &amp; arguments...</span>
+              </div>
+              {[0, 1].map((idx) => (
+                <div key={idx} className="flex items-start gap-2.5 sm:gap-3 animate-pulse">
+                  <div className="w-9 h-9 rounded-full bg-zinc-900 border border-zinc-800 shrink-0" />
+                  <div className="flex-1 rounded-2xl rounded-tl-sm border border-zinc-800 bg-zinc-950 p-3 space-y-2">
+                    <div className="h-3 w-1/3 rounded bg-zinc-800" />
+                    <div className="h-3 w-5/6 rounded bg-zinc-900" />
+                    <div className="h-2.5 w-2/3 rounded bg-zinc-900" />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
