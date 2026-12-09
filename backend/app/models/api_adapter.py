@@ -1,4 +1,4 @@
-"""OpenAI-compatible async HTTP adapter with retries, response_format fallback, and JSON repair."""
+"""OpenAI-compatible async HTTP adapter with retries, Gemini 404 fallback, and JSON repair."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _sanitize_base_url(raw: str) -> str:
 
 
 class OpenAICompatibleAdapter(ModelAdapter):
-    """Calls any OpenAI-compatible `/chat/completions` endpoint asynchronously."""
+    """Calls OpenAI-compatible `/chat/completions` endpoints with live Gemini 404 fallback."""
 
     def __init__(
         self,
@@ -46,6 +46,74 @@ class OpenAICompatibleAdapter(ModelAdapter):
         self.timeout_seconds = timeout_seconds or settings.api_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.api_max_retries
         self.name = f"api:{self.model}"
+
+    def _is_gemini(self) -> bool:
+        return "generativelanguage.googleapis.com" in self.base_url
+
+    async def _discover_gemini_models(self, client: httpx.AsyncClient) -> list[str]:
+        """Fetch live generateContent-capable models from Google Gemini API."""
+        try:
+            resp = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": self.api_key},
+            )
+            if resp.status_code != 200:
+                return []
+            models = resp.json().get("models", [])
+            names: list[str] = []
+            for m in models:
+                methods = m.get("supportedGenerationMethods") or []
+                name = str(m.get("name", "")).removeprefix("models/")
+                if "generateContent" in methods and "gemini" in name and "embedding" not in name and "tts" not in name and "image" not in name:
+                    names.append(name)
+            # Prioritize flash models first (newest / latest aliases at top)
+            names.sort(key=lambda n: (0 if "flash" in n else 1, 0 if "latest" in n else 1, n), reverse=False)
+            return names
+        except Exception:
+            return []
+
+    async def _post_gemini_native(
+        self,
+        client: httpx.AsyncClient,
+        model_name: str,
+        messages: list[dict[str, str]],
+        role: AgentRole,
+        require_json: bool,
+    ) -> dict[str, Any]:
+        """Fallback directly to Google Gemini v1beta native `:generateContent` REST endpoint."""
+        sys_parts = [m["content"] for m in messages if m["role"] == "system"]
+        user_parts = [m["content"] for m in messages if m["role"] != "system"]
+        body: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": "\n\n".join(user_parts)}]}],
+            "generationConfig": {
+                "temperature": 0.25 if role in (AgentRole.JUDGE, AgentRole.CRITIC) else 0.50,
+                "maxOutputTokens": 650,
+            },
+        }
+        if sys_parts:
+            body["systemInstruction"] = {"parts": [{"text": "\n\n".join(sys_parts)}]}
+        if require_json:
+            body["generationConfig"]["responseMimeType"] = "application/json"
+
+        resp = await client.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
+            params={"key": self.api_key},
+            json=body,
+        )
+        resp.raise_for_status()
+        raw = resp.json()
+        text = (
+            raw.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+        )
+        meta = raw.get("usageMetadata") or {}
+        total_tok = int(meta.get("totalTokenCount") or 0)
+        return {
+            "choices": [{"message": {"content": text}}],
+            "usage": {"total_tokens": total_tok},
+        }
 
     async def _post_chat(
         self,
@@ -71,7 +139,6 @@ class OpenAICompatibleAdapter(ModelAdapter):
                     f"{self.base_url}/chat/completions", headers=headers, json=payload
                 )
                 if resp.status_code == 400 and use_response_format:
-                    # Provider may not support OpenAI `response_format`; retry without it
                     payload.pop("response_format", None)
                     use_response_format = False
                     resp = await client.post(
@@ -90,6 +157,22 @@ class OpenAICompatibleAdapter(ModelAdapter):
                         f"source={self.key_source}, key_prefix={prefix}). "
                         "Check your key in the frontend Free LLM API section."
                     )
+                if resp.status_code == 404 and self._is_gemini():
+                    # Discover active Gemini models on this key & try OpenAI/native endpoint
+                    discovered = await self._discover_gemini_models(client)
+                    candidates = [m for m in discovered if m != self.model][:3]
+                    if not candidates:
+                        candidates = [self.model, "gemini-flash-latest"]
+                    for cand in candidates:
+                        try:
+                            out = await self._post_gemini_native(
+                                client, cand, messages, role, use_response_format
+                            )
+                            self.model = cand
+                            self.name = f"api:{cand}"
+                            return out
+                        except httpx.HTTPStatusError:
+                            continue
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                     await asyncio.sleep(0.6 * (2**attempt))
                     continue
@@ -142,7 +225,6 @@ class OpenAICompatibleAdapter(ModelAdapter):
             )
             parsed = extract_json_object(raw_text) if require_json else None
 
-            # Automatic JSON repair pass if model returned malformed JSON
             if require_json and parsed is None:
                 repair_messages = [
                     {

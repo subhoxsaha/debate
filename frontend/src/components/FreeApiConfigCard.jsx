@@ -32,8 +32,9 @@ export const DEFAULT_FREE_PRESETS = [
     requires_key: true,
     key_hint: "AIza...",
     models: [
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Free Tier)" },
-      { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (Free Tier)" },
+      { id: "gemini-flash-latest", label: "Gemini Flash Latest (Auto Free)" },
+      { id: "gemini-flash-lite-latest", label: "Gemini Flash-Lite Latest (Fast Free)" },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
     ],
   },
   {
@@ -136,7 +137,15 @@ export default function FreeApiConfigCard({
         api_key: apiConfig.api_key || "",
         model: apiConfig.model || selectedProvider.models[0].id,
       });
-      setTestResult(`Connected · ${res.latency_ms} ms`);
+      if (res.model && res.model !== apiConfig.model) {
+        setApiConfig({
+          ...apiConfig,
+          provider_id: selectedProvider.id,
+          base_url: selectedProvider.base_url,
+          model: res.model,
+        });
+      }
+      setTestResult(`Connected (${res.model}) · ${res.latency_ms} ms`);
       onConfigured?.();
     } catch (err) {
       setTestError(err.message);
@@ -224,6 +233,10 @@ export default function FreeApiConfigCard({
                   {m.label}
                 </option>
               ))}
+              {apiConfig.model &&
+                !selectedProvider.models.some((m) => m.id === apiConfig.model) && (
+                  <option value={apiConfig.model}>{apiConfig.model} (Detected)</option>
+                )}
             </select>
           </div>
 

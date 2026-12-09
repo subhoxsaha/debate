@@ -298,3 +298,57 @@ def test_registry_requires_frontend_api_config_never_env(monkeypatch: pytest.Mon
         )
     )
     assert adapters[AgentRole.PROPOSER][0].api_key == "gsk_frontend_only"
+
+
+@pytest.mark.asyncio
+async def test_gemini_404_discovers_live_model_and_uses_native_fallback(monkeypatch: pytest.MonkeyPatch):
+    class FakeGeminiClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            req = httpx.Request("GET", url)
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "models/gemini-flash-latest",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+                request=req,
+            )
+
+        async def post(self, url, headers=None, params=None, json=None):
+            req = httpx.Request("POST", url)
+            if url.endswith("/chat/completions"):
+                return httpx.Response(404, json={"error": {"message": "Model not found"}}, request=req)
+            if ":generateContent" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "candidates": [{"content": {"parts": [{"text": "OK"}]}}],
+                        "usageMetadata": {"totalTokenCount": 12},
+                    },
+                    request=req,
+                )
+            return httpx.Response(404, request=req)
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeGeminiClient)
+    adapter = OpenAICompatibleAdapter(
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        api_key="AIza_fake_key",
+        model="gemini-2.0-flash",
+    )
+    resp = await adapter.generate(role=AgentRole.PROPOSER, system_prompt="s", user_prompt="u", require_json=False)
+    assert resp.raw_text == "OK"
+    assert adapter.model == "gemini-flash-latest"
+    assert resp.tokens_used == 12

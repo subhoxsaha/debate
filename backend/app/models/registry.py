@@ -33,8 +33,9 @@ FREE_LLM_PRESETS: list[dict[str, Any]] = [
         "requires_key": True,
         "key_hint": "AIza...",
         "models": [
-            {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash (Free Tier)"},
-            {"id": "gemini-2.0-flash", "label": "Gemini 2.0 Flash (Free Tier)"},
+            {"id": "gemini-flash-latest", "label": "Gemini Flash Latest (Auto Free)"},
+            {"id": "gemini-flash-lite-latest", "label": "Gemini Flash-Lite Latest (Fast Free)"},
+            {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
         ],
     },
     {
@@ -136,7 +137,8 @@ class ModelRegistry:
 
         preset = next((p for p in FREE_LLM_PRESETS if p["base_url"].rstrip("/") == api_override.base_url.rstrip("/")), None)
         allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
-        if preset is None or api_override.model not in allowed_models:
+        is_discovered_gemini = preset is not None and preset["id"] == "gemini" and api_override.model.startswith("gemini-")
+        if preset is None or (api_override.model not in allowed_models and not is_discovered_gemini):
             raise ValueError("Only pre-defined free LLM providers and models are permitted.")
         if preset["requires_key"] and not api_override.api_key.strip():
             raise ValueError(

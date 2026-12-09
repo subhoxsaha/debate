@@ -80,9 +80,10 @@ async def models_status() -> dict[str, Any]:
 @app.post("/api/models/test")
 async def test_free_api_connection(cfg: ApiOverrideConfig) -> dict[str, Any]:
     """Verify a frontend-supplied free LLM API key and preset model."""
-    allowed_urls = {p["base_url"].rstrip("/") for p in FREE_LLM_PRESETS}
+    preset = next((p for p in FREE_LLM_PRESETS if p["base_url"].rstrip("/") == cfg.base_url.rstrip("/")), None)
     allowed_models = {m["id"] for p in FREE_LLM_PRESETS for m in p["models"]}
-    if cfg.base_url.rstrip("/") not in allowed_urls or cfg.model not in allowed_models:
+    is_discovered_gemini = preset is not None and preset["id"] == "gemini" and cfg.model.startswith("gemini-")
+    if preset is None or (cfg.model not in allowed_models and not is_discovered_gemini):
         raise HTTPException(
             status_code=400,
             detail="Only pre-defined free LLM providers and models are permitted.",
@@ -106,7 +107,7 @@ async def test_free_api_connection(cfg: ApiOverrideConfig) -> dict[str, Any]:
         return {
             "ok": True,
             "provider_id": cfg.provider_id,
-            "model": cfg.model,
+            "model": adapter.model,
             "latency_ms": resp.latency_ms,
         }
     except Exception as exc:
