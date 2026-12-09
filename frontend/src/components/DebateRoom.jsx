@@ -14,10 +14,14 @@ import {
   SlidersHorizontal,
   Plus,
   X,
+  Layers,
+  ShieldAlert,
 } from "lucide-react";
-import { runDebateRest, streamDebateWebSocket } from "../api/client";
 import AgentAvatar from "./AgentAvatar";
 import { cn } from "../lib/cn";
+
+const DRAFT_QUESTION_KEY = "debate_ai_draft_question";
+const DRAFT_CONSTRAINTS_KEY = "debate_ai_draft_constraints";
 
 const PRESETS = [
   {
@@ -50,48 +54,72 @@ const PIPELINE_PHASES = [
 
 const ALL_ROLES = ["proposer", "critic", "researcher", "alternative", "judge", "synthesizer"];
 
-export default function DebateRoom({
-  session,
-  setSession,
-  history,
-  onSelectHistory,
-  liveArgs,
-  setLiveArgs,
-  onCompleted,
-  modelStatus,
-  health,
-  setIsComputing,
-  apiConfig,
-  onOpenSettings,
-}) {
-  const [question, setQuestion] = useState("");
-  const [submittedPrompt, setSubmittedPrompt] = useState(null);
-  const [constraints, setConstraints] = useState("");
+function readDraft(key) {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+export default function DebateRoom({ workspace, onOpenSettings }) {
+  const {
+    session,
+    history,
+    debateJobs,
+    watchedJob,
+    liveArgs,
+    submittedPrompt,
+    activePhase,
+    phaseLabel,
+    thinkingAgent,
+    liveTokens,
+    liveCalls,
+    liveSelection,
+    verificationChecks,
+    fallbackNotices,
+    statusLog,
+    error,
+    setError,
+    transportMode,
+    running,
+    modelStatus,
+    health,
+    submitDebate,
+    cancelJob,
+    selectJob,
+    selectHistorySession,
+    resetForNewDebate,
+    apiConfig,
+  } = workspace;
+
+  const [question, setQuestion] = useState(() => readDraft(DRAFT_QUESTION_KEY));
+  const [constraints, setConstraints] = useState(() => readDraft(DRAFT_CONSTRAINTS_KEY));
   const [mode, setMode] = useState("hybrid_full");
   const [modelStrategy, setModelStrategy] = useState("simulator");
   const [diversityMode, setDiversityMode] = useState("hybrid");
   const [maxRounds, setMaxRounds] = useState(3);
   const [tokenBudget, setTokenBudget] = useState(4500);
-  const [running, setRunning] = useState(false);
+  const [allowFallback, setAllowFallback] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
   const [showOpts, setShowOpts] = useState(false);
   const [showSessionsDrawer, setShowSessionsDrawer] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
   const [autoSelectedStrategy, setAutoSelectedStrategy] = useState(false);
-
-  const [activePhase, setActivePhase] = useState(null);
-  const [phaseLabel, setPhaseLabel] = useState("");
-  const [thinkingAgent, setThinkingAgent] = useState(null);
   const [thinkingStartedAt, setThinkingStartedAt] = useState(null);
   const [elapsedSec, setElapsedSec] = useState("0.0");
-  const [liveTokens, setLiveTokens] = useState(0);
-  const [liveCalls, setLiveCalls] = useState(0);
-  const [liveSelection, setLiveSelection] = useState(null);
-  const [verificationChecks, setVerificationChecks] = useState([]);
-  const [statusLog, setStatusLog] = useState([]);
-  const [error, setError] = useState("");
 
   const threadEndRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_QUESTION_KEY, question);
+      localStorage.setItem(DRAFT_CONSTRAINTS_KEY, constraints);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [question, constraints]);
 
   useEffect(() => {
     if (autoSelectedStrategy || !modelStatus) return;
@@ -105,6 +133,15 @@ export default function DebateRoom({
     }
     setAutoSelectedStrategy(true);
   }, [modelStatus, apiConfig, autoSelectedStrategy]);
+
+  useEffect(() => {
+    if (thinkingAgent) {
+      setThinkingStartedAt(Date.now());
+    } else {
+      setThinkingStartedAt(null);
+      setElapsedSec("0.0");
+    }
+  }, [thinkingAgent?.agent, thinkingAgent?.round_num]);
 
   useEffect(() => {
     if (!running || !thinkingStartedAt) {
@@ -121,175 +158,71 @@ export default function DebateRoom({
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [liveArgs.length, thinkingAgent, session?.synthesis]);
 
-  const pushLog = (msg) => {
-    const ts = new Date().toLocaleTimeString([], {
-      hour12: false,
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-    setStatusLog((prev) => [...prev.slice(-24), { ts, msg }]);
-  };
-
-  const resetForNewDebate = () => {
-    if (running) return;
-    setSession(null);
-    setLiveArgs([]);
-    setSubmittedPrompt(null);
-    setActivePhase(null);
-    setPhaseLabel("");
-    setLiveSelection(null);
-    setVerificationChecks([]);
-    setStatusLog([]);
-    setError("");
+  const handleNewDebate = () => {
+    resetForNewDebate();
     setQuestion("");
     setConstraints("");
   };
 
-  const submitDebate = async (promptText, promptConstraints) => {
+  const handleEnqueueDebate = async (promptText, promptConstraints) => {
     const q = (promptText ?? question).trim();
     const c = (promptConstraints ?? constraints).trim();
-    if (!q || running) return;
+    if (!q || submitting) return;
 
     const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
     const hasFrontendKey =
       Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
 
-    if (needsApi && !hasFrontendKey) {
+    if (needsApi && !hasFrontendKey && !allowFallback) {
       setError("NO_API_KEY");
       return;
     }
 
+    setSubmitting(true);
     setShowOpts(false);
-    setRunning(true);
-    setIsComputing?.(true);
     setError("");
-    setLiveArgs([]);
-    setSession(null);
-    setSubmittedPrompt({ question: q, constraints: c, mode, modelStrategy });
-    setQuestion("");
-    setActivePhase("classify");
-    setPhaseLabel("Initializing pipeline...");
-    setThinkingAgent(null);
-    setThinkingStartedAt(Date.now());
-    setLiveTokens(0);
-    setLiveCalls(0);
-    setLiveSelection(null);
-    setVerificationChecks([]);
-    setStatusLog([]);
-    pushLog("Opening WebSocket execution stream...");
-
-    const payload = {
-      question: q,
-      constraints: c,
-      mode,
-      model_strategy: modelStrategy,
-      model_diversity_mode: diversityMode,
-      max_rounds: Number(maxRounds),
-      token_budget: Number(tokenBudget),
-      call_budget: Math.max(6, Math.floor(Number(tokenBudget) / 180)),
-      api_config: needsApi && hasFrontendKey ? apiConfig : null,
-    };
-
     try {
-      let finished = false;
-      streamDebateWebSocket(
-        payload,
-        (msg) => {
-          if (msg.type === "heartbeat") {
-            return;
-          } else if (msg.type === "session_started") {
-            pushLog(`Session ${msg.data.session_id} initialized.`);
-          } else if (msg.type === "phase_started") {
-            setActivePhase(msg.data.phase);
-            setPhaseLabel(msg.data.label);
-            pushLog(msg.data.label);
-          } else if (msg.type === "selection") {
-            setLiveSelection(msg.data);
-            pushLog(
-              `Router [${msg.data.problem_type}/${msg.data.complexity}]: ${msg.data.selected_agents.join(", ")}`
-            );
-          } else if (msg.type === "verification_checks") {
-            setVerificationChecks(msg.data.checks || []);
-            pushLog(`SymPy verified ${msg.data.checks?.length || 0} expression(s).`);
-          } else if (msg.type === "agent_thinking") {
-            setThinkingAgent(msg.data);
-            setThinkingStartedAt(Date.now());
-            setLiveTokens(msg.data.tokens_done || 0);
-            setLiveCalls(msg.data.calls_done || 0);
-            pushLog(
-              `Computing ${msg.data.agent.toUpperCase()} (R${msg.data.round_num}) via ${msg.data.model_name}...`
-            );
-          } else if (msg.type === "argument") {
-            setThinkingAgent(null);
-            setLiveArgs((prev) => [...prev, msg.data]);
-            setLiveTokens((prev) => prev + (msg.data.tokens_used || 0));
-            setLiveCalls((prev) => prev + 1);
-            pushLog(
-              `Completed ${msg.data.agent.toUpperCase()} — ${msg.data.tokens_used} tok, ${msg.data.latency_ms} ms`
-            );
-          } else if (msg.type === "round_complete") {
-            pushLog(
-              `Round ${msg.data.round_num} closed · stop=${msg.data.stopping?.reason} (conv ${(
-                (msg.data.stopping?.convergence_score || 0) * 100
-              ).toFixed(0)}%)`
-            );
-          } else if (msg.type === "completed") {
-            finished = true;
-            setSession(msg.data);
-            setActivePhase("synthesize");
-            setPhaseLabel("Completed");
-            setThinkingAgent(null);
-            setRunning(false);
-            setIsComputing?.(false);
-            pushLog("Debate finalized & persisted.");
-            onCompleted?.();
-          } else if (msg.type === "error") {
-            finished = true;
-            setError(msg.data.message);
-            setThinkingAgent(null);
-            setRunning(false);
-            setIsComputing?.(false);
-            pushLog(`Error: ${msg.data.message}`);
-          }
-        },
-        async () => {
-          if (!finished) {
-            try {
-              pushLog("WebSocket unavailable — running via REST fallback...");
-              const res = await runDebateRest(payload);
-              setSession(res);
-              setActivePhase("synthesize");
-              onCompleted?.();
-            } catch (restErr) {
-              setError(restErr.message);
-            } finally {
-              setThinkingAgent(null);
-              setRunning(false);
-              setIsComputing?.(false);
-            }
-          }
-        }
-      );
+      const payload = {
+        question: q,
+        constraints: c,
+        mode,
+        model_strategy: modelStrategy,
+        model_diversity_mode: diversityMode,
+        max_rounds: Number(maxRounds),
+        token_budget: Number(tokenBudget),
+        call_budget: Math.max(6, Math.floor(Number(tokenBudget) / 180)),
+        api_config: needsApi && hasFrontendKey ? apiConfig : null,
+        allow_fallback: allowFallback,
+      };
+      setQuestion("");
+      setConstraints("");
+      await submitDebate(payload);
     } catch (err) {
       setError(err.message);
-      setThinkingAgent(null);
-      setRunning(false);
-      setIsComputing?.(false);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleSubmitForm = (e) => {
     e.preventDefault();
-    submitDebate();
+    handleEnqueueDebate();
   };
 
   const handleKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submitDebate();
+      handleEnqueueDebate();
     }
   };
+
+  const activeQueueJobs = debateJobs.filter(
+    (j) => j.status === "running" || j.status === "queued"
+  );
+
+  // Build unified sidebar list (active queue jobs first, then non-duplicate completed/historical sessions)
+  const queuedSessionIds = new Set(activeQueueJobs.map((j) => j.session_id));
+  const pastSessions = history.filter((s) => !queuedSessionIds.has(s.session_id));
 
   const displayedArgs =
     session?.rounds?.length > 0 ? session.rounds.flatMap((r) => r.arguments) : liveArgs;
@@ -309,42 +242,95 @@ export default function DebateRoom({
   const callBudget = Math.max(6, Math.floor(Number(tokenBudget) / 180));
   const tokenRatio = Math.min(1, shownTokens / Math.max(1, Number(tokenBudget)));
   const currentPhaseIdx = PIPELINE_PHASES.findIndex((p) => p.id === activePhase);
+  const isQueuedView = watchedJob?.status === "queued";
   const hasConversation = Boolean(activePrompt || displayedArgs.length > 0 || running);
 
   return (
     <div className="flex flex-1 min-h-0 gap-3 relative">
-      {/* Desktop Sessions Sidebar (Compact Left Rail) */}
+      {/* Desktop Sessions & Queue Sidebar (Compact Left Rail) */}
       <aside className="hidden lg:flex w-64 xl:w-72 shrink-0 flex-col rounded-xl border border-zinc-800 bg-zinc-950 p-3 min-h-0">
         <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b border-zinc-900 shrink-0">
           <span className="text-xs font-semibold uppercase text-zinc-300 flex items-center gap-1.5">
             <History className="w-3.5 h-3.5 text-zinc-500" />
-            Sessions <span className="font-mono tabular-nums text-zinc-500">({history.length})</span>
+            Queue &amp; Sessions{" "}
+            <span className="font-mono tabular-nums text-zinc-500">
+              ({activeQueueJobs.length + pastSessions.length})
+            </span>
           </span>
           <button
             type="button"
-            onClick={resetForNewDebate}
-            disabled={running}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-[10px] font-mono font-semibold"
+            onClick={handleNewDebate}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white text-black hover:bg-zinc-200 text-[10px] font-mono font-semibold"
           >
             <Plus className="w-3 h-3" /> New
           </button>
         </div>
 
-        {history.length === 0 ? (
-          <p className="text-xs text-zinc-600 my-auto text-center text-pretty">
-            No saved debates yet.
-          </p>
-        ) : (
-          <div className="space-y-1.5 overflow-y-auto pr-0.5 flex-1">
-            {history.map((item) => {
-              const selected = session?.session_id === item.session_id;
+        <div className="space-y-2 overflow-y-auto pr-0.5 flex-1">
+          {activeQueueJobs.length > 0 && (
+            <div className="space-y-1.5 pb-2 border-b border-zinc-900">
+              <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-1">
+                <Layers className="w-3 h-3" /> Background Queue ({activeQueueJobs.length})
+              </div>
+              {activeQueueJobs.map((job) => {
+                const selected = watchedJob?.job_id === job.job_id;
+                return (
+                  <div
+                    key={job.job_id}
+                    className={cn(
+                      "rounded-lg border px-2.5 py-2 transition-colors",
+                      selected
+                        ? "border-white bg-zinc-900 text-white"
+                        : "border-zinc-800 bg-black/80 hover:border-zinc-600 text-zinc-300"
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => selectJob(job)}
+                        className="text-left flex-1 min-w-0"
+                      >
+                        <div className="text-xs font-medium line-clamp-1">{job.question}</div>
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-zinc-400 mt-1">
+                          <span
+                            className={cn(
+                              "px-1.5 py-0.2 rounded font-semibold",
+                              job.status === "running"
+                                ? "bg-white text-black"
+                                : "border border-zinc-700 text-zinc-300"
+                            )}
+                          >
+                            {job.status === "running" ? "RUN" : `Q#${job.queue_position}`}
+                          </span>
+                          <span className="truncate">{job.mode}</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cancelJob(job.job_id)}
+                        aria-label={`Cancel job ${job.job_id}`}
+                        className="p-0.5 rounded text-zinc-500 hover:text-white shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
+            <p className="text-xs text-zinc-600 py-8 text-center text-pretty">
+              No saved debates yet.
+            </p>
+          ) : (
+            pastSessions.map((item) => {
+              const selected = session?.session_id === item.session_id && !running;
               return (
                 <button
                   key={item.session_id}
-                  onClick={() => {
-                    onSelectHistory(item);
-                    setSubmittedPrompt(null);
-                  }}
+                  onClick={() => selectHistorySession(item)}
                   className={cn(
                     "w-full text-left rounded-lg border px-2.5 py-2 transition-transform duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
                     selected
@@ -355,19 +341,21 @@ export default function DebateRoom({
                   <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-1">
                     <span>{item.request.mode}</span>
-                    <span>{item.metrics.total_tokens} tok</span>
+                    <span>
+                      {item.status !== "completed" ? item.status.toUpperCase() : `${item.metrics.total_tokens} tok`}
+                    </span>
                   </div>
                 </button>
               );
-            })}
-          </div>
-        )}
+            })
+          )}
+        </div>
       </aside>
 
       {/* Main Chat-First Column */}
       <div className="flex-1 min-w-0 flex flex-col min-h-0">
-        {/* Compact Top Chat Utility Bar (Mobile Sessions + New + Live Telemetry Summary) */}
-        <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
+        {/* Compact Top Chat Utility Bar */}
+        <div className="flex items-center justify-between gap-2 pb-2 shrink-0 flex-wrap">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -375,14 +363,17 @@ export default function DebateRoom({
               className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-950 text-[11px] font-mono text-zinc-300 hover:border-zinc-600"
             >
               <History className="w-3 h-3" />
-              <span>Sessions ({history.length})</span>
+              <span>
+                {activeQueueJobs.length > 0
+                  ? `Queue (${activeQueueJobs.length}) · Hist (${pastSessions.length})`
+                  : `Sessions (${pastSessions.length})`}
+              </span>
             </button>
             {hasConversation && (
               <button
                 type="button"
-                onClick={resetForNewDebate}
-                disabled={running}
-                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-black text-[11px] font-mono font-semibold disabled:opacity-40"
+                onClick={handleNewDebate}
+                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-black text-[11px] font-mono font-semibold"
               >
                 <Plus className="w-3 h-3" /> New
               </button>
@@ -391,6 +382,11 @@ export default function DebateRoom({
 
           {hasConversation && (
             <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums ml-auto">
+              {running && (
+                <span className="px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-200 uppercase">
+                  {transportMode === "poll" ? "POLL FALLBACK" : "WS LIVE"}
+                </span>
+              )}
               <span className="px-2 py-0.5 rounded border border-zinc-800 bg-zinc-950 text-zinc-300">
                 <span className="text-white font-semibold">{shownTokens}</span>/{tokenBudget} tok
               </span>
@@ -409,11 +405,53 @@ export default function DebateRoom({
           )}
         </div>
 
-        {/* Mobile Sessions Drawer Overlay */}
+        {/* Active Background Queue Bar (Desktop & Mobile quick switcher when >= 1 active job) */}
+        {activeQueueJobs.length > 0 && (
+          <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+            <span className="text-[10px] font-mono uppercase text-zinc-500 shrink-0 flex items-center gap-1">
+              <Layers className="w-3 h-3" /> Queue:
+            </span>
+            {activeQueueJobs.map((job) => {
+              const selected = watchedJob?.job_id === job.job_id;
+              return (
+                <div
+                  key={`pill-${job.job_id}`}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border pl-2 pr-1 py-0.5 text-[10px] font-mono shrink-0",
+                    selected
+                      ? "border-white bg-white text-black font-semibold"
+                      : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500"
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectJob(job)}
+                    className="inline-flex items-center gap-1 max-w-[180px]"
+                  >
+                    <span className="uppercase shrink-0">
+                      {job.status === "running" ? "RUN" : `Q#${job.queue_position}`}
+                    </span>
+                    <span className="truncate opacity-80">{job.question}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cancelJob(job.job_id)}
+                    aria-label={`Cancel queued job ${job.job_id}`}
+                    className="p-0.5 rounded-full hover:bg-zinc-800 hover:text-white"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Mobile Sessions & Queue Drawer Overlay */}
         {showSessionsDrawer && (
-          <div className="lg:hidden mb-2 rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2 max-h-56 overflow-y-auto animate-fade-in shrink-0">
+          <div className="lg:hidden mb-2 rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2 max-h-60 overflow-y-auto animate-fade-in shrink-0">
             <div className="flex items-center justify-between text-xs font-semibold text-white">
-              <span>Recent Sessions</span>
+              <span>Queue &amp; Recent Sessions</span>
               <button
                 type="button"
                 onClick={() => setShowSessionsDrawer(false)}
@@ -423,20 +461,47 @@ export default function DebateRoom({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            {history.length === 0 ? (
+            {activeQueueJobs.map((job) => (
+              <div
+                key={`mob-${job.job_id}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-zinc-700 bg-black px-2.5 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectJob(job);
+                    setShowSessionsDrawer(false);
+                  }}
+                  className="text-left flex-1 min-w-0"
+                >
+                  <div className="text-xs font-medium text-white line-clamp-1">{job.question}</div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    {job.status === "running" ? "RUNNING" : `QUEUED #${job.queue_position}`} · {job.mode}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cancelJob(job.job_id)}
+                  className="p-1 text-zinc-400 hover:text-white"
+                  aria-label="Cancel job"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+            {pastSessions.length === 0 && activeQueueJobs.length === 0 ? (
               <p className="text-xs text-zinc-500 py-2 text-center">No saved sessions.</p>
             ) : (
-              history.map((item) => (
+              pastSessions.map((item) => (
                 <button
                   key={item.session_id}
                   onClick={() => {
-                    onSelectHistory(item);
-                    setSubmittedPrompt(null);
+                    selectHistorySession(item);
                     setShowSessionsDrawer(false);
                   }}
                   className={cn(
                     "w-full text-left rounded-lg border px-2.5 py-2",
-                    session?.session_id === item.session_id
+                    session?.session_id === item.session_id && !running
                       ? "border-white bg-zinc-900 text-white"
                       : "border-zinc-800 bg-black text-zinc-300"
                   )}
@@ -477,10 +542,10 @@ export default function DebateRoom({
               </div>
               <div className="space-y-1 max-w-lg">
                 <h2 className="text-sm sm:text-base font-semibold text-white text-balance">
-                  Multi-Agent Debate & Reasoning
+                  Multi-Agent Debate &amp; Reasoning
                 </h2>
                 <p className="text-xs text-zinc-400 text-pretty">
-                  Ask a complex engineering, math, coding, or science question below. Specialized agents debate, verify with SymPy, and preserve unresolved trade-offs.
+                  Submit problems to the persistent queue — agents keep debating and complete on the server even if you switch screens, refresh, or close the tab, with automatic model and transport fallbacks.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-2xl">
@@ -535,34 +600,52 @@ export default function DebateRoom({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Activity
-                    className={cn("w-3.5 h-3.5 shrink-0", running ? "text-white animate-pulse" : "text-zinc-500")}
+                    className={cn(
+                      "w-3.5 h-3.5 shrink-0",
+                      running ? "text-white animate-pulse" : "text-zinc-500"
+                    )}
                   />
                   <span className="text-[11px] font-mono text-zinc-300 truncate">
                     {running
                       ? phaseLabel || "Running agents..."
                       : session
                       ? `${(session.metrics.total_latency_ms / 1000).toFixed(2)}s · stop: ${session.metrics.stop_reason}`
-                      : "Pipeline ready"}
+                      : phaseLabel || "Pipeline ready"}
                   </span>
                 </div>
-                {statusLog.length > 0 && (
-                  <button
-                    type="button"
-                    aria-expanded={showTrace}
-                    onClick={() => setShowTrace((v) => !v)}
-                    className="text-[10px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 shrink-0"
-                  >
-                    {showTrace ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                    Trace ({statusLog.length})
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {running && watchedJob?.job_id && (
+                    <button
+                      type="button"
+                      onClick={() => cancelJob(watchedJob.job_id)}
+                      className="text-[10px] font-mono px-2 py-0.5 rounded border border-zinc-700 bg-black text-zinc-300 hover:border-white hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {statusLog.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={showTrace}
+                      onClick={() => setShowTrace((v) => !v)}
+                      className="text-[10px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                    >
+                      {showTrace ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                      Trace ({statusLog.length})
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-5 gap-1">
                 {PIPELINE_PHASES.map((p, idx) => {
                   const isDone =
                     session?.status === "completed" ||
-                    (currentPhaseIdx > idx && activePhase !== null);
+                    (currentPhaseIdx > idx && activePhase !== null && activePhase !== "queued");
                   const isCurrent = running && activePhase === p.id;
                   return (
                     <div
@@ -628,6 +711,57 @@ export default function DebateRoom({
             </section>
           )}
 
+          {/* Queued Reassurance Card */}
+          {isQueuedView && (
+            <div className="rounded-xl border border-zinc-700 bg-zinc-950 p-3.5 text-xs text-zinc-200 flex items-center justify-between gap-3 animate-fade-in">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-mono font-semibold text-white">
+                    Queued at Position #{watchedJob?.queue_position || 1}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 text-pretty">
+                    Runs automatically on the server and saves to history even if you leave this screen or close the browser.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Runtime Fallback Notices Strip */}
+          {fallbackNotices.length > 0 && (
+            <div
+              role="status"
+              className="rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-xs text-zinc-200 space-y-1.5 animate-fade-in"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-white flex items-center gap-1.5 text-[11px]">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  Automatic Fallback Activated ({fallbackNotices.length})
+                </span>
+                {onOpenSettings &&
+                  fallbackNotices.some(
+                    (n) => n.toLowerCase().includes("api") || n.includes("401") || n.includes("key")
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="px-2 py-0.5 rounded bg-white text-black font-mono text-[10px] font-semibold shrink-0 hover:bg-zinc-200"
+                    >
+                      Check API Key
+                    </button>
+                  )}
+              </div>
+              <ul className="space-y-0.5 font-mono text-[10px] text-zinc-400">
+                {fallbackNotices.map((n, idx) => (
+                  <li key={idx} className="break-words">
+                    • {n}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Error Alert */}
           {error && (
             <div
@@ -638,7 +772,7 @@ export default function DebateRoom({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span className="text-pretty">
                   {error === "NO_API_KEY"
-                    ? "No API key configured. Add a free Groq / Gemini / OpenRouter key in Settings, or switch Backend to Simulator."
+                    ? "No API key configured. Add a free Groq / Gemini / OpenRouter key in Settings, enable Fallback, or switch Backend to Simulator."
                     : error}
                 </span>
               </div>
@@ -673,6 +807,11 @@ export default function DebateRoom({
                     <span className="text-[10px] font-mono text-zinc-600 truncate">
                       {arg.model_used}
                     </span>
+                    {arg.metadata?.fallback_reason && (
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-zinc-700 bg-black text-zinc-300">
+                        FALLBACK
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] font-mono tabular-nums text-zinc-400">
                     {(arg.confidence * 100).toFixed(0)}% · {arg.tokens_used} tok · {arg.latency_ms}ms
@@ -732,7 +871,8 @@ export default function DebateRoom({
                     Final Synthesized Answer
                   </span>
                   <span className="text-[10px] sm:text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-black text-white">
-                    conf {(session.synthesis.confidence * 100).toFixed(0)}% · {session.metrics.total_tokens} tok
+                    conf {(session.synthesis.confidence * 100).toFixed(0)}% ·{" "}
+                    {session.metrics.total_tokens} tok
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm font-medium leading-relaxed text-pretty">
@@ -740,14 +880,16 @@ export default function DebateRoom({
                 </p>
                 {session.synthesis.extracted_answer && (
                   <div className="text-xs font-mono tabular-nums">
-                    Answer: <span className="font-bold underline">{session.synthesis.extracted_answer}</span>
+                    Answer:{" "}
+                    <span className="font-bold underline">{session.synthesis.extracted_answer}</span>
                   </div>
                 )}
                 {session.synthesis.unresolved_disagreements?.length > 0 && (
                   <div className="text-[11px] text-zinc-700 flex items-center gap-1.5 pt-1 border-t border-zinc-200">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span className="tabular-nums">
-                      {session.synthesis.unresolved_disagreements.length} unresolved disagreement(s) in Judge tab.
+                      {session.synthesis.unresolved_disagreements.length} unresolved disagreement(s)
+                      in Judge tab.
                     </span>
                   </div>
                 )}
@@ -758,18 +900,15 @@ export default function DebateRoom({
           <div ref={threadEndRef} />
         </div>
 
-        {/* BOTTOM PINNED COMPACT CHAT COMPOSER WITH OPTIONS */}
-        <form
-          onSubmit={handleSubmitForm}
-          className="shrink-0 pt-2"
-        >
+        {/* BOTTOM PINNED COMPACT CHAT COMPOSER WITH QUEUE & OPTIONS */}
+        <form onSubmit={handleSubmitForm} className="shrink-0 pt-2">
           {showOpts && (
             <div className="mb-2 rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3 space-y-2 text-[11px] animate-fade-slide-up">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-mono uppercase text-[10px] text-zinc-400">
-                  Debate Tuning & Presets
+                  Debate Tuning &amp; Fallbacks
                 </span>
-                <div className="flex items-center gap-1 overflow-x-auto">
+                <div className="flex items-center gap-2 overflow-x-auto">
                   {PRESETS.map((p) => (
                     <button
                       type="button"
@@ -788,7 +927,10 @@ export default function DebateRoom({
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <div className="sm:col-span-2">
-                  <label htmlFor="chat-constraints" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                  <label
+                    htmlFor="chat-constraints"
+                    className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]"
+                  >
                     Constraints
                   </label>
                   <input
@@ -800,7 +942,10 @@ export default function DebateRoom({
                   />
                 </div>
                 <div>
-                  <label htmlFor="chat-diversity" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                  <label
+                    htmlFor="chat-diversity"
+                    className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]"
+                  >
                     Diversity
                   </label>
                   <select
@@ -815,7 +960,10 @@ export default function DebateRoom({
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label htmlFor="chat-rounds" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                    <label
+                      htmlFor="chat-rounds"
+                      className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]"
+                    >
                       Rounds
                     </label>
                     <input
@@ -829,7 +977,10 @@ export default function DebateRoom({
                     />
                   </div>
                   <div>
-                    <label htmlFor="chat-tokens" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                    <label
+                      htmlFor="chat-tokens"
+                      className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]"
+                    >
                       Tokens
                     </label>
                     <input
@@ -845,6 +996,18 @@ export default function DebateRoom({
                   </div>
                 </div>
               </div>
+
+              <label className="inline-flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={allowFallback}
+                  onChange={(e) => setAllowFallback(e.target.checked)}
+                  className="accent-white rounded"
+                />
+                <span>
+                  Auto-fallback to alternate provider models or Simulator on rate limit / outage
+                </span>
+              </label>
             </div>
           )}
 
@@ -859,17 +1022,22 @@ export default function DebateRoom({
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask a problem to debate... (Enter to send, Shift+Enter for newline)"
+                placeholder={
+                  activeQueueJobs.length > 0
+                    ? "Queue another problem to debate... (runs in background queue)"
+                    : "Ask a problem to debate... (Enter to send, Shift+Enter for newline)"
+                }
                 className="flex-1 bg-transparent resize-none px-2 py-1.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none max-h-28 overflow-y-auto"
               />
 
               <button
                 type="submit"
-                disabled={running || !question.trim()}
-                aria-label="Send debate prompt"
+                disabled={submitting || !question.trim()}
+                aria-label={activeQueueJobs.length > 0 ? "Enqueue debate prompt" : "Send debate prompt"}
+                title={activeQueueJobs.length > 0 ? "Add to background queue" : "Start debate"}
                 className="h-8 w-8 rounded-full bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 inline-flex items-center justify-center shrink-0 transition-transform duration-150 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                {running ? (
+                {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
@@ -902,7 +1070,8 @@ export default function DebateRoom({
                 >
                   <option value="simulator">Simulator</option>
                   <option value="api">
-                    Free API {apiConfig?.api_key?.trim() || apiConfig?.provider_id === "ollama" ? "✓" : ""}
+                    Free API{" "}
+                    {apiConfig?.api_key?.trim() || apiConfig?.provider_id === "ollama" ? "✓" : ""}
                   </option>
                   <option
                     value="shared_local"
@@ -935,7 +1104,7 @@ export default function DebateRoom({
               </div>
 
               <span className="hidden sm:inline font-mono text-[10px] text-zinc-600 tabular-nums">
-                R{maxRounds} · {tokenBudget} tok
+                R{maxRounds} · {tokenBudget} tok · {allowFallback ? "FB ON" : "FB OFF"}
               </span>
             </div>
           </div>

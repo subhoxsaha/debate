@@ -24,7 +24,7 @@ def _sanitize_base_url(raw: str) -> str:
 
 
 class OpenAICompatibleAdapter(ModelAdapter):
-    """Calls OpenAI-compatible `/chat/completions` endpoints with live Gemini 404 fallback."""
+    """Calls OpenAI-compatible `/chat/completions` endpoints with retries, Gemini 404 fallback, and model failover."""
 
     def __init__(
         self,
@@ -34,6 +34,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         timeout_seconds: float | None = None,
         max_retries: int | None = None,
         key_source: str = "browser Free LLM API",
+        fallback_models: list[str] | None = None,
     ) -> None:
         settings = get_settings()
         self.base_url = _sanitize_base_url(base_url or settings.api_base_url)
@@ -43,9 +44,11 @@ class OpenAICompatibleAdapter(ModelAdapter):
         self.api_key = cleaned_key
         self.key_source = key_source
         self.model = (model or settings.api_model).strip()
+        self.fallback_models = [m.strip() for m in (fallback_models or []) if m and m.strip() != self.model]
         self.timeout_seconds = timeout_seconds or settings.api_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.api_max_retries
         self.name = f"api:{self.model}"
+        self.last_fallback_reason: str | None = None
 
     def _is_gemini(self) -> bool:
         return "generativelanguage.googleapis.com" in self.base_url
@@ -115,16 +118,17 @@ class OpenAICompatibleAdapter(ModelAdapter):
             "usage": {"total_tokens": total_tok},
         }
 
-    async def _post_chat(
+    async def _post_single_model(
         self,
         client: httpx.AsyncClient,
         headers: dict[str, str],
+        target_model: str,
         messages: list[dict[str, str]],
         role: AgentRole,
         use_response_format: bool,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
-            "model": self.model,
+            "model": target_model,
             "messages": messages,
             "temperature": 0.25 if role in (AgentRole.JUDGE, AgentRole.CRITIC) else 0.50,
             "max_tokens": 600,
@@ -160,9 +164,9 @@ class OpenAICompatibleAdapter(ModelAdapter):
                 if resp.status_code == 404 and self._is_gemini():
                     # Discover active Gemini models on this key & try OpenAI/native endpoint
                     discovered = await self._discover_gemini_models(client)
-                    candidates = [m for m in discovered if m != self.model][:3]
+                    candidates = [m for m in discovered if m != target_model][:3]
                     if not candidates:
-                        candidates = [self.model, "gemini-flash-latest"]
+                        candidates = [target_model, "gemini-flash-latest"]
                     for cand in candidates:
                         try:
                             out = await self._post_gemini_native(
@@ -174,7 +178,14 @@ class OpenAICompatibleAdapter(ModelAdapter):
                         except httpx.HTTPStatusError:
                             continue
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                    await asyncio.sleep(0.6 * (2**attempt))
+                    retry_after = 0.0
+                    raw_ra = resp.headers.get("Retry-After")
+                    if raw_ra:
+                        try:
+                            retry_after = min(3.0, max(0.2, float(raw_ra)))
+                        except ValueError:
+                            retry_after = 0.0
+                    await asyncio.sleep(retry_after or 0.6 * (2**attempt))
                     continue
                 resp.raise_for_status()
                 return resp.json()
@@ -185,6 +196,38 @@ class OpenAICompatibleAdapter(ModelAdapter):
                     continue
                 raise
         raise last_exc or RuntimeError("Chat completion request failed")
+
+    async def _post_chat(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        messages: list[dict[str, str]],
+        role: AgentRole,
+        use_response_format: bool,
+    ) -> dict[str, Any]:
+        candidates = [self.model, *self.fallback_models]
+        last_exc: Exception | None = None
+        for idx, cand in enumerate(candidates):
+            try:
+                out = await self._post_single_model(client, headers, cand, messages, role, use_response_format)
+                if idx > 0:
+                    self.last_fallback_reason = f"Primary model failed; switched to {cand}"
+                    self.model = cand
+                    self.name = f"api:{cand}"
+                return out
+            except RuntimeError:
+                # 401 Unauthorized or explicit credential errors shouldn't retry across sibling models
+                raise
+            except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.NetworkError) as exc:
+                last_exc = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (400, 404, 429, 500, 502, 503, 504) or isinstance(
+                    exc, (httpx.TimeoutException, httpx.NetworkError)
+                ):
+                    if idx + 1 < len(candidates):
+                        continue
+                raise
+        raise last_exc or RuntimeError("Chat completion request failed across all candidate models")
 
     async def generate(
         self,

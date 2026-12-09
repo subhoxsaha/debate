@@ -145,12 +145,50 @@ class ModelRegistry:
                 f"API key required for {preset['name']}. Enter it in the frontend Free LLM API section."
             )
 
+        fallback_models = [m["id"] for m in preset["models"] if m["id"] != api_override.model]
         return OpenAICompatibleAdapter(
             base_url=api_override.base_url,
             api_key=api_override.api_key,
             model=api_override.model,
             key_source="browser Free LLM API",
+            fallback_models=fallback_models,
         )
+
+    def resolve_with_fallback(
+        self, request: DebateRequest
+    ) -> tuple[dict[AgentRole, tuple[ModelAdapter, str]], list[str]]:
+        """Resolve per-agent adapters with runtime hardware/credential fallbacks when allow_fallback=True."""
+        notices: list[str] = []
+        local_hf_ready = all(_has_pkg(p) for p in ("torch", "transformers", "bitsandbytes", "accelerate"))
+
+        if request.model_strategy in (ModelStrategy.SHARED_LOCAL, ModelStrategy.HYBRID) and not local_hf_ready:
+            if not request.allow_fallback:
+                return self.resolve(request), notices
+            if request.api_config is not None:
+                try:
+                    api_adapter = self._api_adapter_for_role(AgentRole.PROPOSER, request.api_config)
+                    notices.append(
+                        f"Local HF packages unavailable; fell back from {request.model_strategy.value} to API ({api_adapter.name})."
+                    )
+                    return {role: (api_adapter, api_adapter.name) for role in AgentRole}, notices
+                except Exception:
+                    pass
+            sim = SimulatorAdapter("sim-local-fallback")
+            notices.append(
+                f"Local HF packages unavailable; fell back from {request.model_strategy.value} to {sim.name}."
+            )
+            return {role: (sim, sim.name) for role in AgentRole}, notices
+
+        try:
+            return self.resolve(request), notices
+        except Exception as exc:
+            if not request.allow_fallback:
+                raise
+            sim = SimulatorAdapter("sim-api-fallback")
+            notices.append(
+                f"{request.model_strategy.value.upper()} initialization failed ({exc}); fell back to {sim.name}."
+            )
+            return {role: (sim, sim.name) for role in AgentRole}, notices
 
     def resolve(self, request: DebateRequest) -> dict[AgentRole, tuple[ModelAdapter, str]]:
         strategy = request.model_strategy

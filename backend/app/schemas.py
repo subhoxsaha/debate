@@ -183,6 +183,7 @@ class DebateRequest(BaseModel):
     call_budget: int = Field(default=18, ge=1, le=60)
     ground_truth_hint: str | None = None
     api_config: ApiOverrideConfig | None = None
+    allow_fallback: bool = True
 
 
 class DebateMetrics(BaseModel):
@@ -194,6 +195,7 @@ class DebateMetrics(BaseModel):
     convergence_score: float = 0.0
     unsupported_claim_rate: float = 0.0
     reasoning_quality_score: float = 0.0
+    fallbacks_used: list[str] = Field(default_factory=list)
 
 
 class DebateSession(BaseModel):
@@ -204,9 +206,39 @@ class DebateSession(BaseModel):
     judge: JudgeEvaluation | None = None
     synthesis: SynthesizedAnswer | None = None
     metrics: DebateMetrics = Field(default_factory=DebateMetrics)
-    status: Literal["pending", "running", "completed", "failed"] = "pending"
+    status: Literal["pending", "running", "completed", "failed", "cancelled"] = "pending"
     error: str | None = None
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    completed_at: str | None = None
+
+
+JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+
+
+class DebateJobRecord(BaseModel):
+    """Persistent queued/running/completed background debate job state."""
+
+    job_id: str = Field(default_factory=lambda: f"deb_{str(uuid4())[:8]}")
+    session_id: str = Field(default_factory=lambda: str(uuid4())[:12])
+    status: JobStatus = "queued"
+    queue_position: int = 0
+    question: str
+    mode: str
+    model_strategy: str
+    phase: str | None = None
+    phase_label: str = ""
+    thinking_agent: dict[str, Any] | None = None
+    selection: AgentSelectionDecision | None = None
+    verification_checks: list[str] = Field(default_factory=list)
+    live_args: list[StructuredArgument] = Field(default_factory=list)
+    live_tokens: int = 0
+    live_calls: int = 0
+    fallback_notices: list[str] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    session: DebateSession | None = None
+    error: str | None = None
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    started_at: str | None = None
     completed_at: str | None = None
 
 
@@ -219,6 +251,25 @@ class BenchmarkRunRequest(BaseModel):
     max_items_per_dataset: int = Field(default=10, ge=1, le=200)
     model_strategy: ModelStrategy = ModelStrategy.SIMULATOR
     api_config: ApiOverrideConfig | None = None
+    allow_fallback: bool = True
+
+
+class BenchmarkJobRecord(BaseModel):
+    """Persistent queued/running/completed background benchmark suite job."""
+
+    job_id: str = Field(default_factory=lambda: f"job_{str(uuid4())[:8]}")
+    status: JobStatus = "queued"
+    queue_position: int = 0
+    dataset: str = "all"
+    model_strategy: str = "simulator"
+    token_budget: int = 4000
+    progress: float = 0.0
+    stage: str = ""
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    started_at: str | None = None
+    completed_at: str | None = None
 
 
 class ExperimentSummary(BaseModel):

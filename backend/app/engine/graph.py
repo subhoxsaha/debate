@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import operator
 from typing import Annotated, Any, Awaitable, Callable, TypedDict
 
@@ -14,6 +15,7 @@ from backend.app.engine.prompts import build_agent_prompts
 from backend.app.engine.stopping import IntelligentStoppingEvaluator
 from backend.app.engine.verifier import extract_answer_from_prose, verify_question_math
 from backend.app.models.registry import ModelRegistry
+from backend.app.models.simulator_adapter import SimulatorAdapter
 from backend.app.schemas import (
     AgentRole,
     AgentSelectionDecision,
@@ -105,6 +107,8 @@ class DebateOrchestrator:
         verification_notes: list[str],
         adapters: dict[AgentRole, tuple[Any, str]],
         emit_thinking: Callable[[str], Awaitable[None]] | None = None,
+        emit_fallback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        fallback_log: list[str] | None = None,
     ) -> StructuredArgument:
         adapter, diversity_tag = adapters[role]
         require_json = request.mode != DebateMode.FIXED_DEBATE
@@ -134,33 +138,89 @@ class DebateOrchestrator:
         if emit_thinking is not None:
             await emit_thinking(adapter.name)
 
-        resp = await adapter.generate(
-            role=role,
-            system_prompt=sys_prompt,
-            user_prompt=user_prompt,
-            context={
-                "question": request.question,
-                "round_num": round_num,
-                "problem_type": selection.problem_type.value,
-                "mode": request.mode.value,
-                "ground_truth_hint": request.ground_truth_hint,
-                "prior_arguments": [a.model_dump() for a in prior_args],
-                "diversity_tag": diversity_tag,
-                "verification_notes": role_notes or [],
-            },
-            require_json=require_json,
-        )
+        ctx_payload = {
+            "question": request.question,
+            "round_num": round_num,
+            "problem_type": selection.problem_type.value,
+            "mode": request.mode.value,
+            "ground_truth_hint": request.ground_truth_hint,
+            "prior_arguments": [a.model_dump() for a in prior_args],
+            "diversity_tag": diversity_tag,
+            "verification_notes": role_notes or [],
+        }
+
+        fallback_reason: str | None = None
+        try:
+            resp = await adapter.generate(
+                role=role,
+                system_prompt=sys_prompt,
+                user_prompt=user_prompt,
+                context=ctx_payload,
+                require_json=require_json,
+            )
+            adapter_fb = getattr(adapter, "last_fallback_reason", None)
+            if adapter_fb:
+                notice = f"[{role.value.upper()} R{round_num}] {adapter_fb}"
+                if fallback_log is not None and notice not in fallback_log:
+                    fallback_log.append(notice)
+                if emit_fallback is not None:
+                    await emit_fallback(
+                        {
+                            "agent": role.value,
+                            "round_num": round_num,
+                            "from_model": diversity_tag,
+                            "to_model": resp.model_name,
+                            "reason": adapter_fb,
+                            "message": notice,
+                        }
+                    )
+        except Exception as exc:
+            if not request.allow_fallback:
+                raise
+            fb_adapter = SimulatorAdapter(f"sim-fallback-{role.value}")
+            fallback_reason = f"{adapter.name} failed ({str(exc)[:140]}); switched to {fb_adapter.name}"
+            notice = f"[{role.value.upper()} R{round_num}] {fallback_reason}"
+            if fallback_log is not None and notice not in fallback_log:
+                fallback_log.append(notice)
+            if emit_fallback is not None:
+                await emit_fallback(
+                    {
+                        "agent": role.value,
+                        "round_num": round_num,
+                        "from_model": adapter.name,
+                        "to_model": fb_adapter.name,
+                        "reason": str(exc),
+                        "message": notice,
+                    }
+                )
+            resp = await fb_adapter.generate(
+                role=role,
+                system_prompt=sys_prompt,
+                user_prompt=user_prompt,
+                context=ctx_payload,
+                require_json=require_json,
+            )
 
         parsed = resp.parsed_json or {}
-        if not parsed and not require_json:
+        if not parsed:
             prose_ans, prose_conf = extract_answer_from_prose(resp.raw_text)
-            first_sentence = resp.raw_text.strip().split("\n")[0][:280]
+            lines = [ln.strip() for ln in resp.raw_text.strip().splitlines() if ln.strip()]
+            first_sentence = (lines[0] if lines else resp.raw_text.strip())[:280] or "Prose reasoning output"
+            prose_meta: dict[str, Any] = {}
+            if fallback_reason:
+                prose_meta["fallback_reason"] = fallback_reason
+            elif require_json:
+                prose_meta["fallback_reason"] = "Structured JSON parsing failed; extracted claim and answer from prose."
+                if fallback_log is not None:
+                    notice = f"[{role.value.upper()} R{round_num}] JSON->prose extraction fallback used."
+                    if notice not in fallback_log:
+                        fallback_log.append(notice)
             return StructuredArgument(
                 agent=role,
                 round_num=round_num,
                 claim=first_sentence,
                 reasoning=resp.raw_text,
-                evidence=[],
+                evidence=list(verification_notes[:2]) if role == AgentRole.RESEARCHER and verification_notes else [],
                 assumptions=[],
                 limitations=[],
                 confidence=prose_conf,
@@ -170,6 +230,7 @@ class DebateOrchestrator:
                 tokens_used=resp.tokens_used,
                 latency_ms=resp.latency_ms,
                 structured_valid=False,
+                metadata=prose_meta,
             )
 
         raw_rebuttals = parsed.get("rebuttals") or []
@@ -200,6 +261,8 @@ class DebateOrchestrator:
 
         # Preserve extra structured fields from Judge / Synthesizer (rubric, caveats, unresolved_disagreements)
         metadata: dict[str, Any] = {}
+        if fallback_reason:
+            metadata["fallback_reason"] = fallback_reason
         for extra_key in (
             "rubric",
             "preferred_agent",
@@ -242,10 +305,19 @@ class DebateOrchestrator:
         self,
         adapters: dict[AgentRole, tuple[Any, str]],
         emit: EventCallback | None = None,
+        fallback_log: list[str] | None = None,
+        checkpoint: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ):
         async def _emit(event_type: str, data: dict[str, Any]) -> None:
             if emit is not None:
                 await emit({"type": event_type, "data": data})
+
+        async def _emit_fallback(payload: dict[str, Any]) -> None:
+            await _emit("fallback_notice", payload)
+
+        async def _checkpoint(partial: dict[str, Any]) -> None:
+            if checkpoint is not None:
+                await checkpoint(partial)
 
         async def classify_select(state: DebateGraphState) -> dict[str, Any]:
             req = state["request"]
@@ -255,7 +327,7 @@ class DebateOrchestrator:
             await _emit("selection", selection.model_dump())
             if verification_notes:
                 await _emit("verification_checks", {"checks": verification_notes})
-            return {
+            out = {
                 "selection": selection,
                 "verification_notes": verification_notes,
                 "current_round_num": 0,
@@ -263,6 +335,8 @@ class DebateOrchestrator:
                 "calls_spent": 0,
                 "total_latency_ms": 0.0,
             }
+            await _checkpoint({"selection": selection})
+            return out
 
         async def independent_reason(state: DebateGraphState) -> dict[str, Any]:
             req = state["request"]
@@ -309,6 +383,8 @@ class DebateOrchestrator:
                     verification_notes=verification_notes,
                     adapters=adapters,
                     emit_thinking=_notify_ind,
+                    emit_fallback=_emit_fallback,
+                    fallback_log=fallback_log,
                 )
                 args.append(arg)
                 tokens += arg.tokens_used
@@ -336,6 +412,14 @@ class DebateOrchestrator:
             )
             rnd.stopping = stopping
             await _emit("round_complete", rnd.model_dump())
+            await _checkpoint(
+                {
+                    "round": rnd,
+                    "tokens_spent": tokens,
+                    "calls_spent": calls,
+                    "total_latency_ms": round(lat, 2),
+                }
+            )
 
             return {
                 "rounds": [rnd],
@@ -397,6 +481,8 @@ class DebateOrchestrator:
                     verification_notes=verification_notes,
                     adapters=adapters,
                     emit_thinking=_notify_deb,
+                    emit_fallback=_emit_fallback,
+                    fallback_log=fallback_log,
                 )
                 args.append(arg)
                 tokens += arg.tokens_used
@@ -424,6 +510,14 @@ class DebateOrchestrator:
             )
             rnd.stopping = stopping
             await _emit("round_complete", rnd.model_dump())
+            await _checkpoint(
+                {
+                    "round": rnd,
+                    "tokens_spent": tokens,
+                    "calls_spent": calls,
+                    "total_latency_ms": round(lat, 2),
+                }
+            )
 
             return {
                 "rounds": [rnd],
@@ -477,6 +571,8 @@ class DebateOrchestrator:
                     verification_notes=verification_notes,
                     adapters=adapters,
                     emit_thinking=_notify_judge,
+                    emit_fallback=_emit_fallback,
+                    fallback_log=fallback_log,
                 )
                 tokens += judge_arg.tokens_used
                 calls += 1
@@ -485,6 +581,14 @@ class DebateOrchestrator:
 
             judge_eval = self.judge.evaluate(rounds=rounds, judge_argument=judge_arg)
             await _emit("judge", judge_eval.model_dump())
+            await _checkpoint(
+                {
+                    "judge": judge_eval,
+                    "tokens_spent": tokens,
+                    "calls_spent": calls,
+                    "total_latency_ms": round(lat, 2),
+                }
+            )
             return {
                 "judge_arg": judge_arg,
                 "judge_eval": judge_eval,
@@ -532,6 +636,8 @@ class DebateOrchestrator:
                     verification_notes=verification_notes,
                     adapters=adapters,
                     emit_thinking=_notify_synth,
+                    emit_fallback=_emit_fallback,
+                    fallback_log=fallback_log,
                 )
                 tokens += synth_arg.tokens_used
                 calls += 1
@@ -591,6 +697,8 @@ class DebateOrchestrator:
         emit: EventCallback | None = None,
         persist: bool = True,
     ) -> DebateSession:
+        import asyncio
+
         session = DebateSession(request=request, status="running")
         if session_id:
             session.session_id = session_id
@@ -598,10 +706,51 @@ class DebateOrchestrator:
         if persist:
             self.repo.save_session(session)
 
-        adapters = self.registry.resolve(request)
-        graph = self._build_graph(adapters=adapters, emit=emit)
-
+        fallback_log: list[str] = []
         try:
+            adapters, init_notices = self.registry.resolve_with_fallback(request)
+            fallback_log.extend(init_notices)
+            if emit is not None:
+                for msg in init_notices:
+                    await emit(
+                        {
+                            "type": "fallback_notice",
+                            "data": {
+                                "agent": "router",
+                                "round_num": 0,
+                                "from_model": request.model_strategy.value,
+                                "to_model": next(iter(adapters.values()))[0].name,
+                                "reason": msg,
+                                "message": msg,
+                            },
+                        }
+                    )
+
+            async def _checkpoint(partial: dict[str, Any]) -> None:
+                if "selection" in partial:
+                    session.selection = partial["selection"]
+                if "round" in partial:
+                    session.rounds.append(partial["round"])
+                if "judge" in partial:
+                    session.judge = partial["judge"]
+                if "tokens_spent" in partial:
+                    session.metrics.total_tokens = int(partial["tokens_spent"])
+                if "calls_spent" in partial:
+                    session.metrics.model_calls = int(partial["calls_spent"])
+                if "total_latency_ms" in partial:
+                    session.metrics.total_latency_ms = float(partial["total_latency_ms"])
+                session.metrics.rounds_executed = len(session.rounds)
+                session.metrics.fallbacks_used = list(fallback_log)
+                if persist:
+                    self.repo.save_session(session)
+
+            graph = self._build_graph(
+                adapters=adapters,
+                emit=emit,
+                fallback_log=fallback_log,
+                checkpoint=_checkpoint,
+            )
+
             final_state = await graph.ainvoke(
                 {
                     "session_id": session.session_id,
@@ -633,11 +782,23 @@ class DebateOrchestrator:
                 convergence_score=stopping.convergence_score,
                 unsupported_claim_rate=unsupported_rate,
                 reasoning_quality_score=judge_eval.overall_quality,
+                fallbacks_used=list(fallback_log),
             )
             session.status = "completed"
+            session.completed_at = datetime.now(timezone.utc).isoformat()
+        except asyncio.CancelledError:
+            session.status = "cancelled"
+            session.error = "Cancelled by user."
+            session.metrics.fallbacks_used = list(fallback_log)
+            session.completed_at = datetime.now(timezone.utc).isoformat()
+            if persist:
+                self.repo.save_session(session)
+            raise
         except Exception as exc:
             session.status = "failed"
             session.error = str(exc)
+            session.metrics.fallbacks_used = list(fallback_log)
+            session.completed_at = datetime.now(timezone.utc).isoformat()
             if emit is not None:
                 await emit({"type": "error", "data": {"message": str(exc)}})
 

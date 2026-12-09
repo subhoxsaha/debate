@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,10 +17,13 @@ from backend.app.config import get_settings
 from backend.app.engine.graph import DebateOrchestrator
 from backend.app.models.api_adapter import OpenAICompatibleAdapter
 from backend.app.models.registry import FREE_LLM_PRESETS, inspect_runtime_capabilities
+from backend.app.queue import BackgroundJobQueue
 from backend.app.schemas import (
     AgentRole,
     ApiOverrideConfig,
+    BenchmarkJobRecord,
     BenchmarkRunRequest,
+    DebateJobRecord,
     DebateRequest,
     DebateSession,
 )
@@ -30,14 +33,18 @@ from benchmarks.experiments import run_experiment_suite
 settings = get_settings()
 repo = DebateRepository()
 orchestrator = DebateOrchestrator(repo=repo)
-
-# In-memory async job registry for long-running E1-E6 benchmark suites (prevents proxy 504 timeouts)
-_benchmark_jobs: dict[str, dict[str, Any]] = {}
-_background_tasks: set[asyncio.Task[Any]] = set()
+job_queue = BackgroundJobQueue(repo=repo, orchestrator=orchestrator)
 
 cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"]
 
-app = FastAPI(title=settings.app_name, version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    job_queue.ensure_started()
+    yield
+
+
+app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -49,6 +56,8 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    debate_jobs = job_queue.list_debate_jobs(limit=25)
+    bench_jobs = job_queue.list_benchmark_jobs(limit=15)
     return {
         "status": "ok",
         "app": settings.app_name,
@@ -57,6 +66,9 @@ async def health() -> dict[str, Any]:
         "local_quantization_4bit": settings.local_quantization_4bit,
         "storage_backend": repo.backend,
         "storage_warning": repo.postgres_error,
+        "queued_debates": sum(1 for j in debate_jobs if j.status == "queued"),
+        "running_debates": sum(1 for j in debate_jobs if j.status == "running"),
+        "active_benchmarks": sum(1 for j in bench_jobs if j.status in ("queued", "running")),
     }
 
 
@@ -120,6 +132,33 @@ async def create_and_run_debate(req: DebateRequest) -> DebateSession:
     return await orchestrator.run(req)
 
 
+@app.post("/api/debates/jobs", response_model=DebateJobRecord)
+async def enqueue_debate_job(req: DebateRequest) -> DebateJobRecord:
+    """Enqueue a debate into the persistent background queue (continues even if user leaves screen)."""
+    return await job_queue.enqueue_debate(req)
+
+
+@app.get("/api/debates/jobs", response_model=list[DebateJobRecord])
+async def list_debate_jobs(limit: int = 30) -> list[DebateJobRecord]:
+    return job_queue.list_debate_jobs(limit=limit)
+
+
+@app.get("/api/debates/jobs/{job_id}", response_model=DebateJobRecord)
+async def get_debate_job(job_id: str) -> DebateJobRecord:
+    job = job_queue.get_debate_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Debate job not found")
+    return job
+
+
+@app.post("/api/debates/jobs/{job_id}/cancel", response_model=DebateJobRecord)
+async def cancel_debate_job(job_id: str) -> DebateJobRecord:
+    job = await job_queue.cancel_debate_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Debate job not found")
+    return job
+
+
 @app.get("/api/debates", response_model=list[DebateSession])
 async def list_debates(limit: int = 20) -> list[DebateSession]:
     return repo.list_sessions(limit=limit)
@@ -151,54 +190,28 @@ async def trigger_benchmark(req: BenchmarkRunRequest) -> dict[str, Any]:
     )
 
 
-@app.post("/api/benchmarks/jobs")
-async def start_benchmark_job(req: BenchmarkRunRequest) -> dict[str, Any]:
-    """Start E1-E6 benchmark suite asynchronously so web proxies never hit HTTP timeouts."""
-    job_id = f"job_{str(uuid4())[:8]}"
-    _benchmark_jobs[job_id] = {
-        "job_id": job_id,
-        "status": "running",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "progress": 0.0,
-        "stage": f"Starting {req.dataset} ({req.model_strategy.value})...",
-        "result": None,
-        "error": None,
-    }
-
-    async def _runner() -> None:
-        try:
-            def _on_progress(progress: float, stage: str) -> None:
-                _benchmark_jobs[job_id]["progress"] = round(progress, 3)
-                _benchmark_jobs[job_id]["stage"] = stage
-
-            res = await run_experiment_suite(
-                dataset=req.dataset,
-                experiments=req.experiments,
-                token_budget=req.token_budget,
-                max_items_per_dataset=req.max_items_per_dataset,
-                model_strategy=req.model_strategy,
-                api_config=req.api_config,
-                progress_callback=_on_progress,
-                repo=repo,
-            )
-            _benchmark_jobs[job_id]["status"] = "completed"
-            _benchmark_jobs[job_id]["progress"] = 1.0
-            _benchmark_jobs[job_id]["stage"] = "Completed"
-            _benchmark_jobs[job_id]["result"] = res
-        except Exception as exc:
-            _benchmark_jobs[job_id]["status"] = "failed"
-            _benchmark_jobs[job_id]["error"] = str(exc)
-            _benchmark_jobs[job_id]["stage"] = "Failed"
-
-    task = asyncio.create_task(_runner())
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
-    return _benchmark_jobs[job_id]
+@app.post("/api/benchmarks/jobs", response_model=BenchmarkJobRecord)
+async def start_benchmark_job(req: BenchmarkRunRequest) -> BenchmarkJobRecord:
+    """Enqueue E1-E6 benchmark suite into persistent background queue."""
+    return await job_queue.enqueue_benchmark(req)
 
 
-@app.get("/api/benchmarks/jobs/{job_id}")
-async def get_benchmark_job(job_id: str) -> dict[str, Any]:
-    job = _benchmark_jobs.get(job_id)
+@app.get("/api/benchmarks/jobs", response_model=list[BenchmarkJobRecord])
+async def list_benchmark_jobs(limit: int = 20) -> list[BenchmarkJobRecord]:
+    return job_queue.list_benchmark_jobs(limit=limit)
+
+
+@app.get("/api/benchmarks/jobs/{job_id}", response_model=BenchmarkJobRecord)
+async def get_benchmark_job(job_id: str) -> BenchmarkJobRecord:
+    job = job_queue.get_benchmark_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Benchmark job not found")
+    return job
+
+
+@app.post("/api/benchmarks/jobs/{job_id}/cancel", response_model=BenchmarkJobRecord)
+async def cancel_benchmark_job(job_id: str) -> BenchmarkJobRecord:
+    job = await job_queue.cancel_benchmark_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Benchmark job not found")
     return job
@@ -209,10 +222,8 @@ async def list_benchmark_runs(limit: int = 10) -> list[dict[str, Any]]:
     return repo.list_benchmark_runs(limit=limit)
 
 
-@app.websocket("/ws/debates")
-async def debate_websocket(websocket: WebSocket) -> None:
-    """Stream real-time debate telemetry with proxy-safe keepalive heartbeats."""
-    await websocket.accept()
+async def _stream_session_events(websocket: WebSocket, session_id: str, from_seq: int = 0) -> None:
+    """Replay buffered events and stream live events for a background debate job."""
     send_lock = asyncio.Lock()
     stop_heartbeat = asyncio.Event()
 
@@ -230,35 +241,80 @@ async def debate_websocket(websocket: WebSocket) -> None:
                 except Exception:
                     break
 
-    hb_task: asyncio.Task[None] | None = None
+    replay, sub_queue, job = job_queue.subscribe(session_id, from_seq=from_seq)
+    if job is None:
+        await safe_send({"type": "error", "data": {"message": f"Debate session {session_id} not found"}})
+        await websocket.close()
+        return
+
+    hb_task = asyncio.create_task(heartbeat_loop())
+    try:
+        last_seq = from_seq - 1
+        terminal_sent = False
+        for ev in replay:
+            await safe_send(ev)
+            last_seq = max(last_seq, int(ev.get("seq", 0)))
+            if ev.get("type") in ("completed", "error", "cancelled"):
+                terminal_sent = True
+
+        if terminal_sent:
+            return
+
+        if sub_queue is None:
+            # Job already finished before subscribe or replay missed terminal event
+            latest_job = job_queue.get_debate_job_by_session(session_id)
+            if latest_job and latest_job.session and latest_job.status == "completed":
+                await safe_send({"type": "completed", "data": latest_job.session.model_dump()})
+            elif latest_job and latest_job.status == "cancelled":
+                await safe_send({"type": "cancelled", "data": {"job_id": latest_job.job_id, "session_id": session_id, "message": latest_job.error or "Cancelled"}})
+            elif latest_job and latest_job.status == "failed":
+                await safe_send({"type": "error", "data": {"message": latest_job.error or "Debate failed"}})
+            return
+
+        while True:
+            ev = await sub_queue.get()
+            ev_seq = int(ev.get("seq", -1))
+            if ev_seq >= 0 and ev_seq <= last_seq:
+                continue
+            if ev_seq >= 0:
+                last_seq = ev_seq
+            await safe_send(ev)
+            if ev.get("type") in ("completed", "error", "cancelled"):
+                break
+    except WebSocketDisconnect:
+        # Client disconnected; background job continues executing uninterrupted!
+        return
+    finally:
+        stop_heartbeat.set()
+        job_queue.unsubscribe(session_id, sub_queue)
+        if not hb_task.done():
+            hb_task.cancel()
+
+
+@app.websocket("/ws/debates/{session_id}")
+async def attach_debate_websocket(websocket: WebSocket, session_id: str, from_seq: int = Query(0, ge=0)) -> None:
+    """Attach/re-attach to a queued, running, or completed debate session."""
+    await websocket.accept()
+    await _stream_session_events(websocket, session_id=session_id, from_seq=from_seq)
+
+
+@app.websocket("/ws/debates")
+async def debate_websocket(websocket: WebSocket) -> None:
+    """Enqueue debate in background worker and stream telemetry until completion or client disconnect."""
+    await websocket.accept()
     try:
         raw_payload = await websocket.receive_json()
         req = DebateRequest.model_validate(raw_payload)
-        session_id = str(uuid4())[:12]
-
-        await safe_send({"type": "session_started", "data": {"session_id": session_id}})
-        hb_task = asyncio.create_task(heartbeat_loop())
-
-        async def emit(event: dict[str, Any]) -> None:
-            await safe_send(event)
-            await asyncio.sleep(0.01)
-
-        session = await orchestrator.run(req, session_id=session_id, emit=emit, persist=True)
-        stop_heartbeat.set()
-        await safe_send({"type": "completed", "data": session.model_dump()})
+        job = await job_queue.enqueue_debate(req)
+        await _stream_session_events(websocket, session_id=job.session_id, from_seq=0)
     except WebSocketDisconnect:
         return
     except Exception as exc:
-        stop_heartbeat.set()
         try:
-            await safe_send({"type": "error", "data": {"message": str(exc)}})
+            await websocket.send_json({"type": "error", "data": {"message": str(exc)}})
             await websocket.close()
         except Exception:
             pass
-    finally:
-        stop_heartbeat.set()
-        if hb_task is not None and not hb_task.done():
-            hb_task.cancel()
 
 
 # Unified production serving: serve built React SPA if frontend/dist exists

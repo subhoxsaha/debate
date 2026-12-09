@@ -11,7 +11,6 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { fetchHealth, fetchModelStatus, listDebates, listPolicyArms } from "./api/client";
 import DebateRoom from "./components/DebateRoom";
 import AgentProfiles from "./components/AgentProfiles";
 import ArgumentMap from "./components/ArgumentMap";
@@ -19,6 +18,7 @@ import RoundTimeline from "./components/RoundTimeline";
 import JudgePanel from "./components/JudgePanel";
 import ResearchDashboard from "./components/ResearchDashboard";
 import FreeApiConfigCard, { DEFAULT_FREE_PRESETS } from "./components/FreeApiConfigCard";
+import { usePersistentDebates } from "./hooks/usePersistentDebates";
 import { cn } from "./lib/cn";
 
 const STORAGE_KEY = "debate_ai_free_api_config";
@@ -34,13 +34,6 @@ const TABS = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("room");
-  const [session, setSession] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [liveArgs, setLiveArgs] = useState([]);
-  const [policyArms, setPolicyArms] = useState([]);
-  const [health, setHealth] = useState(null);
-  const [modelStatus, setModelStatus] = useState(null);
-  const [isComputing, setIsComputing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [apiConfig, setApiConfig] = useState(() => {
@@ -76,26 +69,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [settingsOpen]);
 
-  const refreshData = async () => {
-    try {
-      const [h, ms, hist, arms] = await Promise.all([
-        fetchHealth(),
-        fetchModelStatus(),
-        listDebates(20),
-        listPolicyArms(),
-      ]);
-      setHealth(h);
-      setModelStatus(ms);
-      setHistory(hist);
-      setPolicyArms(arms);
-    } catch {
-      // Backend might still be starting
-    }
-  };
-
-  useEffect(() => {
-    refreshData();
-  }, []);
+  const workspace = usePersistentDebates(apiConfig);
+  const { health, modelStatus, session, liveArgs, policyArms, isComputing, queuedCount, runningCount, activeBenchmarkJob } = workspace;
 
   const hasApiKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
 
@@ -106,6 +81,16 @@ export default function App() {
           : "CPU"
       } · ${health.storage_backend}`
     : "Connecting...";
+
+  const queuePillLabel = (() => {
+    const parts = [];
+    if (runningCount > 0) parts.push(`${runningCount} RUN`);
+    if (queuedCount > 0) parts.push(`${queuedCount} Q`);
+    if (activeBenchmarkJob) {
+      parts.push(`BENCH ${Math.round((activeBenchmarkJob.progress || 0) * 100)}%`);
+    }
+    return parts.join(" · ") || "COMPUTING";
+  })();
 
   return (
     <div className="h-dvh bg-black text-zinc-100 flex flex-col overflow-hidden">
@@ -158,15 +143,20 @@ export default function App() {
 
           <div className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums shrink-0">
             {isComputing && (
-              <span
+              <button
+                type="button"
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white text-black font-semibold animate-fade-in"
+                onClick={() =>
+                  setActiveTab(activeBenchmarkJob && runningCount === 0 && queuedCount === 0 ? "research" : "room")
+                }
+                title="Active background jobs continue even if you switch tabs or refresh"
+                className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white text-black font-semibold animate-fade-in hover:bg-zinc-200"
               >
                 <Radio className="w-2.5 h-2.5 sm:w-3 sm:h-3 animate-pulse" strokeWidth={2} />
-                <span className="hidden sm:inline">COMPUTING</span>
-                <span className="sm:hidden">RUN</span>
-              </span>
+                <span className="hidden sm:inline">{queuePillLabel}</span>
+                <span className="sm:hidden">{runningCount + queuedCount || "RUN"}</span>
+              </button>
             )}
 
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900/90 text-zinc-300">
@@ -201,20 +191,7 @@ export default function App() {
       <main className="max-w-[1600px] w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3.5 flex-1 min-h-0 flex flex-col">
         {activeTab === "room" && (
           <DebateRoom
-            session={session}
-            setSession={setSession}
-            history={history}
-            onSelectHistory={(s) => {
-              setSession(s);
-              setLiveArgs([]);
-            }}
-            liveArgs={liveArgs}
-            setLiveArgs={setLiveArgs}
-            onCompleted={refreshData}
-            modelStatus={modelStatus}
-            health={health}
-            setIsComputing={setIsComputing}
-            apiConfig={apiConfig}
+            workspace={workspace}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
@@ -231,6 +208,11 @@ export default function App() {
                 modelStatus={modelStatus}
                 apiConfig={apiConfig}
                 onOpenSettings={() => setSettingsOpen(true)}
+                benchmarkJobs={workspace.benchmarkJobs}
+                benchmarkRuns={workspace.benchmarkRuns}
+                activeBenchmarkJob={workspace.activeBenchmarkJob}
+                enqueueBenchmark={workspace.enqueueBenchmark}
+                cancelBenchmark={workspace.cancelBenchmark}
               />
             )}
           </div>

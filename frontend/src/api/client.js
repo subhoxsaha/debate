@@ -1,93 +1,162 @@
 const API_BASE = "";
 
+async function requestJson(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const text = await res.text();
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { detail: text };
+      }
+    }
+    if (!res.ok) {
+      throw new Error(data.detail || text || `Request failed (${res.status})`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchHealth() {
-  const res = await fetch(`${API_BASE}/api/health`);
-  if (!res.ok) throw new Error("Failed to check backend health");
-  return res.json();
+  return requestJson(`${API_BASE}/api/health`);
 }
 
 export async function fetchModelStatus() {
-  const res = await fetch(`${API_BASE}/api/models/status`);
-  if (!res.ok) throw new Error("Failed to inspect model runtime status");
-  return res.json();
+  return requestJson(`${API_BASE}/api/models/status`);
 }
 
 export async function testFreeApiConfig(cfg) {
-  const res = await fetch(`${API_BASE}/api/models/test`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(cfg),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.detail || "API test failed");
-  }
-  return data;
+  return requestJson(
+    `${API_BASE}/api/models/test`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cfg),
+    },
+    20000
+  );
 }
 
-export async function listDebates(limit = 20) {
-  const res = await fetch(`${API_BASE}/api/debates?limit=${limit}`);
-  if (!res.ok) throw new Error("Failed to load debate history");
-  return res.json();
+export async function listDebates(limit = 25) {
+  return requestJson(`${API_BASE}/api/debates?limit=${limit}`);
+}
+
+export async function getDebateSession(sessionId) {
+  return requestJson(`${API_BASE}/api/debates/${sessionId}`);
 }
 
 export async function runDebateRest(payload) {
-  const res = await fetch(`${API_BASE}/api/debates`, {
+  return requestJson(
+    `${API_BASE}/api/debates`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    120000
+  );
+}
+
+export async function enqueueDebateJob(payload) {
+  return requestJson(`${API_BASE}/api/debates/jobs`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || "Failed to execute debate");
-  }
-  return res.json();
+}
+
+export async function listDebateJobs(limit = 30) {
+  return requestJson(`${API_BASE}/api/debates/jobs?limit=${limit}`);
+}
+
+export async function getDebateJob(jobId) {
+  return requestJson(`${API_BASE}/api/debates/jobs/${jobId}`);
+}
+
+export async function cancelDebateJob(jobId) {
+  return requestJson(`${API_BASE}/api/debates/jobs/${jobId}/cancel`, {
+    method: "POST",
+  });
 }
 
 export async function listPolicyArms() {
-  const res = await fetch(`${API_BASE}/api/policy/arms`);
-  if (!res.ok) throw new Error("Failed to load adaptive policy arms");
-  return res.json();
+  return requestJson(`${API_BASE}/api/policy/arms`);
 }
 
 export async function runBenchmarks(payload) {
-  const res = await fetch(`${API_BASE}/api/benchmarks/run`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || "Failed to run benchmark suite");
-  }
-  return res.json();
+  return requestJson(
+    `${API_BASE}/api/benchmarks/run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    180000
+  );
 }
 
 export async function startBenchmarkJob(payload) {
-  const res = await fetch(`${API_BASE}/api/benchmarks/jobs`, {
+  return requestJson(`${API_BASE}/api/benchmarks/jobs`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || "Failed to start benchmark job");
-  }
-  return res.json();
+}
+
+export async function listBenchmarkJobs(limit = 20) {
+  return requestJson(`${API_BASE}/api/benchmarks/jobs?limit=${limit}`);
 }
 
 export async function getBenchmarkJob(jobId) {
-  const res = await fetch(`${API_BASE}/api/benchmarks/jobs/${jobId}`);
-  if (!res.ok) {
-    throw new Error("Failed to check benchmark job status");
-  }
-  return res.json();
+  return requestJson(`${API_BASE}/api/benchmarks/jobs/${jobId}`);
+}
+
+export async function cancelBenchmarkJob(jobId) {
+  return requestJson(`${API_BASE}/api/benchmarks/jobs/${jobId}/cancel`, {
+    method: "POST",
+  });
 }
 
 export async function listBenchmarkRuns() {
-  const res = await fetch(`${API_BASE}/api/benchmarks/runs`);
-  if (!res.ok) throw new Error("Failed to load benchmark runs");
-  return res.json();
+  return requestJson(`${API_BASE}/api/benchmarks/runs`);
+}
+
+export function attachDebateWebSocket(sessionId, fromSeq, onEvent, onDisconnect) {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${window.location.host}/ws/debates/${encodeURIComponent(
+    sessionId
+  )}?from_seq=${Math.max(0, fromSeq || 0)}`;
+  const ws = new WebSocket(wsUrl);
+  let terminalSeen = false;
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "completed" || msg.type === "error" || msg.type === "cancelled") {
+        terminalSeen = true;
+      }
+      onEvent?.(msg);
+    } catch (err) {
+      onDisconnect?.(err);
+    }
+  };
+  ws.onerror = () => {
+    if (!terminalSeen) {
+      onDisconnect?.(new Error("WebSocket stream interrupted; using REST polling fallback."));
+    }
+  };
+  ws.onclose = () => {
+    if (!terminalSeen) {
+      onDisconnect?.(new Error("WebSocket closed before completion; using REST polling fallback."));
+    }
+  };
+  return ws;
 }
 
 export function streamDebateWebSocket(payload, onEvent, onError) {
@@ -107,7 +176,7 @@ export function streamDebateWebSocket(payload, onEvent, onError) {
     }
   };
   ws.onerror = () => {
-    onError?.(new Error("WebSocket connection failed. Falling back or check backend server."));
+    onError?.(new Error("WebSocket connection failed. Falling back to REST polling."));
   };
   return ws;
 }

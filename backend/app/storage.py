@@ -6,13 +6,21 @@ import json
 import logging
 import os
 import sqlite3
+import tempfile
+import threading
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
 from backend.app.config import get_settings
-from backend.app.schemas import DebateSession, ExperimentSummary
+from backend.app.schemas import (
+    BenchmarkJobRecord,
+    DebateJobRecord,
+    DebateSession,
+    ExperimentSummary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +47,7 @@ def _clean_dsn(raw: str | None) -> str | None:
 
 
 class DebateRepository:
-    """Dual-backend repository: PostgreSQL when DSN is valid/reachable, otherwise SQLite."""
+    """Resilient repository: PostgreSQL -> configured SQLite -> /tmp SQLite -> in-memory SQLite fallback."""
 
     def __init__(self, db_path: str | None = None, postgres_dsn: str | None = None) -> None:
         settings = get_settings()
@@ -47,6 +55,8 @@ class DebateRepository:
         self.db_path = db_path or settings.database_path
         self.postgres_error: str | None = None
         self.postgres_dsn: str | None = None
+        self._sqlite_lock = threading.RLock()
+        self._mem_conn: sqlite3.Connection | None = None
 
         try:
             self.postgres_dsn = _clean_dsn(raw_dsn)
@@ -66,8 +76,23 @@ class DebateRepository:
                 self.postgres_dsn = None
                 self.backend = "sqlite"
 
-        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._init_schema()
+        # Tier 2: configured SQLite path -> Tier 3: /tmp SQLite -> Tier 4: :memory: SQLite
+        try:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            self._init_schema()
+        except Exception as exc:
+            tmp_path = str(Path(tempfile.gettempdir()) / "debate_ai_fallback.db")
+            try:
+                logger.warning("Primary SQLite path %s failed (%s); falling back to %s", self.db_path, exc, tmp_path)
+                self.db_path = tmp_path
+                self._init_schema()
+            except Exception as tmp_exc:
+                logger.warning("Fallback SQLite path %s failed (%s); using in-memory SQLite", tmp_path, tmp_exc)
+                self.backend = "memory"
+                self.db_path = ":memory:"
+                self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                self._mem_conn.row_factory = sqlite3.Row
+                self._init_schema()
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
@@ -82,14 +107,23 @@ class DebateRepository:
                 ) from exc
             with psycopg.connect(self.postgres_dsn, row_factory=dict_row) as conn:
                 yield conn
+        elif self.backend == "memory":
+            assert self._mem_conn is not None
+            with self._sqlite_lock:
+                yield self._mem_conn
+                self._mem_conn.commit()
         else:
-            conn = sqlite3.connect(self.db_path)
-            conn.row_factory = sqlite3.Row
-            try:
-                yield conn
-                conn.commit()
-            finally:
-                conn.close()
+            with self._sqlite_lock:
+                conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA busy_timeout=5000")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                    yield conn
+                    conn.commit()
+                finally:
+                    conn.close()
 
     def _p(self, query: str) -> str:
         """Translate SQLite `?` placeholders to PostgreSQL `%s` when running against Postgres."""
@@ -135,15 +169,40 @@ class DebateRepository:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS debate_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS benchmark_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+
+    @staticmethod
+    def _redact_session(session: DebateSession) -> DebateSession:
+        if session.request.api_config and session.request.api_config.api_key:
+            safe_session = session.model_copy(deep=True)
+            if safe_session.request.api_config:
+                safe_session.request.api_config.api_key = "***"
+            return safe_session
+        return session
 
     def save_session(self, session: DebateSession) -> None:
         # Never persist user-supplied raw API keys into SQLite/PostgreSQL
-        if session.request.api_config and session.request.api_config.api_key:
-            safe_session = session.model_copy(deep=True)
-            safe_session.request.api_config.api_key = "***"
-            payload = safe_session.model_dump_json()
-        else:
-            payload = session.model_dump_json()
+        payload = self._redact_session(session).model_dump_json()
         with self._connect() as conn:
             conn.execute(
                 self._p(
@@ -182,6 +241,134 @@ class DebateRepository:
                 (limit,),
             ).fetchall()
         return [DebateSession.model_validate_json(r["payload_json"]) for r in rows]
+
+    def save_debate_job(self, job: DebateJobRecord) -> None:
+        has_session_key = bool(
+            job.session is not None and job.session.request.api_config and job.session.request.api_config.api_key
+        )
+        has_event_key = any(
+            isinstance(ev.get("data"), dict)
+            and isinstance(ev["data"].get("request"), dict)
+            and isinstance(ev["data"]["request"].get("api_config"), dict)
+            and bool(ev["data"]["request"]["api_config"].get("api_key"))
+            for ev in job.events
+        )
+        if has_session_key or has_event_key:
+            safe_job = job.model_copy(deep=True)
+            if safe_job.session is not None:
+                safe_job.session = self._redact_session(safe_job.session)
+            for ev in safe_job.events:
+                data = ev.get("data")
+                if isinstance(data, dict) and isinstance(data.get("request"), dict):
+                    cfg = data["request"].get("api_config")
+                    if isinstance(cfg, dict) and cfg.get("api_key"):
+                        cfg["api_key"] = "***"
+        else:
+            safe_job = job
+        payload = safe_job.model_dump_json()
+        with self._connect() as conn:
+            conn.execute(
+                self._p(
+                    """
+                    INSERT INTO debate_jobs (job_id, session_id, status, created_at, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(job_id) DO UPDATE SET
+                        status = excluded.status,
+                        payload_json = excluded.payload_json
+                    """
+                ),
+                (safe_job.job_id, safe_job.session_id, safe_job.status, safe_job.created_at, payload),
+            )
+
+    def get_debate_job(self, job_id: str) -> DebateJobRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                self._p("SELECT payload_json FROM debate_jobs WHERE job_id = ?"),
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return DebateJobRecord.model_validate_json(row["payload_json"])
+
+    def get_debate_job_by_session(self, session_id: str) -> DebateJobRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                self._p("SELECT payload_json FROM debate_jobs WHERE session_id = ?"),
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return DebateJobRecord.model_validate_json(row["payload_json"])
+
+    def list_debate_jobs(self, limit: int = 30) -> list[DebateJobRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                self._p("SELECT payload_json FROM debate_jobs ORDER BY created_at DESC LIMIT ?"),
+                (limit,),
+            ).fetchall()
+        return [DebateJobRecord.model_validate_json(r["payload_json"]) for r in rows]
+
+    def save_benchmark_job(self, job: BenchmarkJobRecord) -> None:
+        payload = job.model_dump_json()
+        with self._connect() as conn:
+            conn.execute(
+                self._p(
+                    """
+                    INSERT INTO benchmark_jobs (job_id, status, created_at, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(job_id) DO UPDATE SET
+                        status = excluded.status,
+                        payload_json = excluded.payload_json
+                    """
+                ),
+                (job.job_id, job.status, job.created_at, payload),
+            )
+
+    def get_benchmark_job(self, job_id: str) -> BenchmarkJobRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                self._p("SELECT payload_json FROM benchmark_jobs WHERE job_id = ?"),
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return BenchmarkJobRecord.model_validate_json(row["payload_json"])
+
+    def list_benchmark_jobs(self, limit: int = 20) -> list[BenchmarkJobRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                self._p("SELECT payload_json FROM benchmark_jobs ORDER BY created_at DESC LIMIT ?"),
+                (limit,),
+            ).fetchall()
+        return [BenchmarkJobRecord.model_validate_json(r["payload_json"]) for r in rows]
+
+    def mark_stale_jobs_interrupted(self) -> int:
+        """Mark leftover queued/running jobs from an earlier process lifecycle as failed."""
+        changed = 0
+        now = datetime.now(timezone.utc).isoformat()
+        for job in self.list_debate_jobs(limit=50):
+            if job.status in ("queued", "running"):
+                job.status = "failed"
+                job.queue_position = 0
+                job.error = job.error or "Server restarted before job completed."
+                job.completed_at = now
+                if job.session is not None and job.session.status in ("pending", "running"):
+                    job.session.status = "failed"
+                    job.session.error = job.error
+                    job.session.completed_at = now
+                    self.save_session(job.session)
+                self.save_debate_job(job)
+                changed += 1
+        for bjob in self.list_benchmark_jobs(limit=50):
+            if bjob.status in ("queued", "running"):
+                bjob.status = "failed"
+                bjob.queue_position = 0
+                bjob.stage = "Interrupted by server restart"
+                bjob.error = bjob.error or "Server restarted before benchmark job completed."
+                bjob.completed_at = now
+                self.save_benchmark_job(bjob)
+                changed += 1
+        return changed
 
     def get_policy_arm(self, arm_id: str) -> tuple[int, float]:
         with self._connect() as conn:

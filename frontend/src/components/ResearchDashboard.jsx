@@ -1,31 +1,23 @@
-import React, { useEffect, useState } from "react";
-import { FlaskConical, Play, Loader2, AlertTriangle } from "lucide-react";
-import { getBenchmarkJob, listBenchmarkRuns, startBenchmarkJob } from "../api/client";
+import React, { useState } from "react";
+import { FlaskConical, Play, Loader2, AlertTriangle, X, Layers } from "lucide-react";
 import { cn } from "../lib/cn";
 
-export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettings }) {
+export default function ResearchDashboard({
+  modelStatus,
+  apiConfig,
+  onOpenSettings,
+  benchmarkJobs = [],
+  benchmarkRuns = [],
+  activeBenchmarkJob = null,
+  enqueueBenchmark,
+  cancelBenchmark,
+}) {
   const [dataset, setDataset] = useState("all");
   const [strategy, setStrategy] = useState("simulator");
   const [budget, setBudget] = useState(4000);
   const [limit, setLimit] = useState(8);
-  const [running, setRunning] = useState(false);
-  const [jobProgress, setJobProgress] = useState(0);
-  const [jobStage, setJobStage] = useState("");
-  const [runs, setRuns] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-
-  const loadRuns = async () => {
-    try {
-      const data = await listBenchmarkRuns();
-      setRuns(data);
-    } catch {
-      // Ignore initial empty state errors
-    }
-  };
-
-  useEffect(() => {
-    loadRuns();
-  }, []);
 
   const handleRunSuite = async () => {
     const needsApi = strategy === "api" || strategy === "hybrid";
@@ -35,42 +27,29 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
       return;
     }
 
-    setRunning(true);
+    setSubmitting(true);
     setError("");
-    setJobProgress(0.05);
-    setJobStage("Submitting benchmark job...");
     try {
-      const job = await startBenchmarkJob({
+      await enqueueBenchmark({
         dataset,
         experiments: ["E1", "E2", "E3", "E4", "E5", "E6"],
         token_budget: Number(budget),
         max_items_per_dataset: Number(limit),
         model_strategy: strategy,
         api_config: needsApi && hasKey ? apiConfig : null,
+        allow_fallback: true,
       });
-
-      while (true) {
-        await new Promise((r) => setTimeout(r, 750));
-        const status = await getBenchmarkJob(job.job_id);
-        setJobProgress(status.progress || 0);
-        setJobStage(status.stage || "Running...");
-        if (status.status === "completed") {
-          setRuns((prev) => [status.result, ...prev]);
-          break;
-        }
-        if (status.status === "failed") {
-          throw new Error(status.error || "Benchmark job failed");
-        }
-      }
     } catch (err) {
       setError(err.message);
     } finally {
-      setRunning(false);
-      setJobStage("");
+      setSubmitting(false);
     }
   };
 
-  const latest = runs[0];
+  const activeBenchList = benchmarkJobs.filter(
+    (b) => b.status === "running" || b.status === "queued"
+  );
+  const latest = benchmarkRuns[0];
   const overallRows =
     latest?.summaries?.filter((s) => s.dataset === "overall") || latest?.summaries || [];
   const maxTokens = Math.max(1, ...overallRows.map((r) => r.avg_tokens || 1));
@@ -84,7 +63,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
             E1–E6 Benchmark Suite (GSM8K · MATH · GPQA)
           </h2>
           <p className="text-[11px] sm:text-xs text-zinc-400 text-pretty">
-            Compare accuracy, verification quality, unsupported claims, tokens, and calls across compute budgets.
+            Runs in background queue even if you switch tabs or reload. Includes automatic model &amp; simulator fallbacks.
           </p>
         </div>
 
@@ -179,36 +158,83 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
           <button
             type="button"
             onClick={handleRunSuite}
-            disabled={running}
+            disabled={submitting}
             className="col-span-2 sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 font-semibold transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-            <span>{running ? "Running Suite..." : "Run E1–E6"}</span>
+            {submitting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : activeBenchmarkJob ? (
+              <Layers className="w-3.5 h-3.5" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>
+              {submitting
+                ? "Queuing..."
+                : activeBenchmarkJob
+                ? "Queue Another E1–E6"
+                : "Run E1–E6"}
+            </span>
           </button>
         </div>
       </div>
 
-      {running && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl border border-zinc-700 bg-zinc-950 p-4 space-y-2 shimmer-bar animate-fade-in"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-zinc-200 font-mono">
-              <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
-              <span>{jobStage || `Evaluating E1–E6 across ${dataset.toUpperCase()}...`}</span>
-            </div>
-            <span className="text-[11px] font-mono tabular-nums text-zinc-300">
-              {Math.round(jobProgress * 100)}%
-            </span>
-          </div>
-          <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
-            <div
-              className="h-full w-full bg-white origin-left transition-transform duration-200 ease-out"
-              style={{ transform: `scaleX(${Math.min(1, Math.max(0.05, jobProgress))})` }}
-            />
-          </div>
+      {/* Persistent Active & Queued Benchmark Jobs Strip */}
+      {activeBenchList.length > 0 && (
+        <div className="space-y-2 animate-fade-in">
+          {activeBenchList.map((b) => {
+            const isRunning = b.status === "running";
+            return (
+              <div
+                key={b.job_id}
+                role="status"
+                aria-live="polite"
+                className={cn(
+                  "rounded-xl border bg-zinc-950 p-3.5 space-y-2",
+                  isRunning ? "border-zinc-600 shimmer-bar" : "border-zinc-800"
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-zinc-200 font-mono min-w-0">
+                    {isRunning ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" />
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[10px] shrink-0">
+                        Q#{b.queue_position}
+                      </span>
+                    )}
+                    <span className="truncate">
+                      {b.stage || `Benchmark ${b.dataset.toUpperCase()} (${b.status})`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-300">
+                      {Math.round((b.progress || 0) * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => cancelBenchmark?.(b.job_id)}
+                      aria-label={`Cancel benchmark ${b.job_id}`}
+                      className="p-1 rounded border border-zinc-800 bg-black text-zinc-400 hover:text-white hover:border-zinc-600"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
+                  <div
+                    className="h-full w-full bg-white origin-left transition-transform duration-200 ease-out"
+                    style={{
+                      transform: `scaleX(${Math.min(
+                        1,
+                        Math.max(isRunning ? 0.05 : 0.02, b.progress || 0)
+                      )})`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -242,7 +268,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
               <h3 className="text-xs font-semibold uppercase text-zinc-200 text-balance">
-                Accuracy & Reasoning Quality
+                Accuracy &amp; Reasoning Quality
               </h3>
               <div className="space-y-3">
                 {overallRows.map((row) => {
@@ -254,7 +280,8 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
                           {row.experiment_id} · {row.system_name}
                         </span>
                         <span className="font-mono tabular-nums text-white shrink-0">
-                          Acc {(acc * 100).toFixed(1)}% · Qual {(row.reasoning_quality * 100).toFixed(1)}%
+                          Acc {(acc * 100).toFixed(1)}% · Qual{" "}
+                          {(row.reasoning_quality * 100).toFixed(1)}%
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
@@ -271,7 +298,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
 
             <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
               <h3 className="text-xs font-semibold uppercase text-zinc-200 text-balance">
-                Compute Consumption (Tokens & Calls)
+                Compute Consumption (Tokens &amp; Calls)
               </h3>
               <div className="space-y-3">
                 {overallRows.map((row) => {
@@ -281,7 +308,8 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
                       <div className="flex justify-between text-xs gap-2">
                         <span className="text-zinc-200 font-medium">{row.experiment_id}</span>
                         <span className="font-mono tabular-nums text-zinc-300 shrink-0">
-                          {row.avg_tokens.toFixed(0)} tok · {row.avg_calls.toFixed(1)} calls · {row.avg_rounds.toFixed(1)} rnds
+                          {row.avg_tokens.toFixed(0)} tok · {row.avg_calls.toFixed(1)} calls ·{" "}
+                          {row.avg_rounds.toFixed(1)} rnds
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-zinc-900 overflow-hidden">
@@ -326,7 +354,9 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
                     <td className="py-2 pr-3 uppercase text-zinc-500">{r.dataset}</td>
                     <td className="py-2 pr-3 text-white">{(r.accuracy * 100).toFixed(1)}%</td>
                     <td className="py-2 pr-3">{r.reasoning_quality.toFixed(3)}</td>
-                    <td className="py-2 pr-3 text-zinc-400">{(r.unsupported_claim_rate * 100).toFixed(1)}%</td>
+                    <td className="py-2 pr-3 text-zinc-400">
+                      {(r.unsupported_claim_rate * 100).toFixed(1)}%
+                    </td>
                     <td className="py-2 pr-3">{r.avg_tokens.toFixed(0)}</td>
                     <td className="py-2 pr-3">{r.avg_calls.toFixed(2)}</td>
                     <td className="py-2 text-zinc-500">{r.avg_latency_ms.toFixed(1)} ms</td>
@@ -339,7 +369,8 @@ export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettin
       ) : (
         <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center text-xs text-zinc-500">
           <p className="text-pretty">
-            Click <span className="text-white font-semibold">Run E1–E6</span> to benchmark Single LLM, Independent Agents, Fixed Debate, and DEBATE AI across GSM8K, MATH, and GPQA.
+            Click <span className="text-white font-semibold">Run E1–E6</span> to benchmark Single
+            LLM, Independent Agents, Fixed Debate, and DEBATE AI across GSM8K, MATH, and GPQA.
           </p>
         </div>
       )}
