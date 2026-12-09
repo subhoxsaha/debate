@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#09090b" stroke="#3f3f46" stroke-width="2" />
+  <!-- Opposing Debate Brackets -->
+  <path d="M27 16v4c0 6.5-5 11.5-11 12 6 .5 11 5.5 11 12v4" stroke="#e4e4e7" stroke-width="4.2" stroke-linecap="square" stroke-linejoin="round" />
+  <path d="M37 16v4c0 6.5 5 11.5 11 12-6 .5-11 5.5-11 12v4" stroke="#a1a1aa" stroke-width="4.2" stroke-linecap="square" stroke-linejoin="round" />
+  <!-- Central Reasoning Diamond Spark -->
+  <path d="M32 25l6 7-6 7-6-7 6-7z" fill="#ffffff" />
+</svg>
