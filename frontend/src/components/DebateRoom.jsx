@@ -467,9 +467,12 @@ export default function DebateRoom({
           {/* Empty Welcome State with Distinct Agent Avatars + Quick Prompts */}
           {!hasConversation && (
             <div className="h-full flex flex-col items-center justify-center text-center px-3 py-6 space-y-4 animate-fade-in">
-              <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+              <div className="flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
                 {ALL_ROLES.map((r) => (
-                  <AgentAvatar key={r} role={r} size="md" />
+                  <div key={r} className="flex flex-col items-center gap-1">
+                    <AgentAvatar role={r} size="lg" />
+                    <span className="text-[10px] font-mono capitalize text-zinc-400">{r}</span>
+                  </div>
                 ))}
               </div>
               <div className="space-y-1 max-w-lg">
