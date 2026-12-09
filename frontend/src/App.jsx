@@ -8,6 +8,8 @@ import {
   BarChart2,
   Cpu,
   Radio,
+  Settings,
+  X,
 } from "lucide-react";
 import { fetchHealth, fetchModelStatus, listDebates, listPolicyArms } from "./api/client";
 import DebateRoom from "./components/DebateRoom";
@@ -16,7 +18,7 @@ import ArgumentMap from "./components/ArgumentMap";
 import RoundTimeline from "./components/RoundTimeline";
 import JudgePanel from "./components/JudgePanel";
 import ResearchDashboard from "./components/ResearchDashboard";
-import { DEFAULT_FREE_PRESETS } from "./components/FreeApiConfigCard";
+import FreeApiConfigCard, { DEFAULT_FREE_PRESETS } from "./components/FreeApiConfigCard";
 import { cn } from "./lib/cn";
 
 const STORAGE_KEY = "debate_ai_free_api_config";
@@ -39,6 +41,7 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [modelStatus, setModelStatus] = useState(null);
   const [isComputing, setIsComputing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [apiConfig, setApiConfig] = useState(() => {
     try {
@@ -64,6 +67,15 @@ export default function App() {
     }
   }, [apiConfig]);
 
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settingsOpen]);
+
   const refreshData = async () => {
     try {
       const [h, ms, hist, arms] = await Promise.all([
@@ -84,6 +96,8 @@ export default function App() {
   useEffect(() => {
     refreshData();
   }, []);
+
+  const hasApiKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
 
   const gpuLabel = health
     ? `${
@@ -148,14 +162,35 @@ export default function App() {
                 className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white text-black font-semibold animate-fade-in"
               >
                 <Radio className="w-2.5 h-2.5 sm:w-3 sm:h-3 animate-pulse" strokeWidth={2} />
-                <span className="hidden xs:inline">COMPUTING</span>
-                <span className="xs:hidden">RUN</span>
+                <span className="hidden sm:inline">COMPUTING</span>
+                <span className="sm:hidden">RUN</span>
               </span>
             )}
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border border-zinc-800 bg-zinc-900/90 text-zinc-300 max-w-[140px] sm:max-w-none truncate">
-              <Cpu className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
+
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900/90 text-zinc-300">
+              <Cpu className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{gpuLabel}</span>
             </span>
+
+            {/* Navbar Settings Button -> Free LLM API Modal */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="API settings"
+              aria-expanded={settingsOpen}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md border text-[11px] font-mono transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+                hasApiKey
+                  ? "border-zinc-600 bg-zinc-900 text-white hover:border-white"
+                  : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-500 hover:text-white"
+              )}
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+              <span className="hidden xs:inline">
+                {hasApiKey ? apiConfig.provider_id.toUpperCase() : "API"}
+              </span>
+              {hasApiKey && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+            </button>
           </div>
         </div>
       </header>
@@ -178,7 +213,7 @@ export default function App() {
             health={health}
             setIsComputing={setIsComputing}
             apiConfig={apiConfig}
-            setApiConfig={setApiConfig}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
         {activeTab !== "room" && (
@@ -190,13 +225,17 @@ export default function App() {
             {activeTab === "timeline" && <RoundTimeline session={session} />}
             {activeTab === "judge" && <JudgePanel session={session} />}
             {activeTab === "research" && (
-              <ResearchDashboard modelStatus={modelStatus} apiConfig={apiConfig} />
+              <ResearchDashboard
+                modelStatus={modelStatus}
+                apiConfig={apiConfig}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
             )}
           </div>
         )}
       </main>
 
-      {/* Mobile Compact Bottom Tab Bar (Thumb-Reachable + Safe Area) */}
+      {/* Mobile Compact Bottom Tab Bar */}
       <nav
         role="tablist"
         aria-label="Mobile navigation"
@@ -223,6 +262,52 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Navbar Settings Modal: Free LLM API Configuration */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-fade-in"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="API Settings"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-950 p-4 sm:p-5 shadow-2xl space-y-4 animate-fade-slide-up"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-mono uppercase text-zinc-400">
+                Settings · {gpuLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close settings"
+                className="p-1.5 rounded-md border border-zinc-800 bg-black text-zinc-400 hover:text-white hover:border-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <FreeApiConfigCard
+              presets={modelStatus?.free_llm_presets}
+              apiConfig={apiConfig}
+              setApiConfig={setApiConfig}
+            />
+
+            <div className="flex justify-end pt-1 border-t border-zinc-900">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded-md border border-zinc-700 bg-zinc-900 hover:bg-white hover:text-black px-3.5 py-1.5 text-xs font-medium text-white transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

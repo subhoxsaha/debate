@@ -16,7 +16,6 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { runDebateRest, streamDebateWebSocket } from "../api/client";
-import FreeApiConfigCard from "./FreeApiConfigCard";
 import { cn } from "../lib/cn";
 
 const PRESETS = [
@@ -69,7 +68,7 @@ export default function DebateRoom({
   health,
   setIsComputing,
   apiConfig,
-  setApiConfig,
+  onOpenSettings,
 }) {
   const [question, setQuestion] = useState(PRESETS[0].question);
   const [constraints, setConstraints] = useState(PRESETS[0].constraints);
@@ -140,9 +139,7 @@ export default function DebateRoom({
       Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
 
     if (needsApi && !hasFrontendKey) {
-      setError(
-        "No API key configured. Open 'Free LLM API' below to enter your free Groq / Gemini / OpenRouter key, or switch Backend to Simulator."
-      );
+      setError("NO_API_KEY");
       return;
     }
 
@@ -484,17 +481,6 @@ export default function DebateRoom({
           </div>
         </form>
 
-        <FreeApiConfigCard
-          presets={modelStatus?.free_llm_presets}
-          apiConfig={apiConfig}
-          setApiConfig={setApiConfig}
-          onConfigured={() => {
-            if (modelStrategy === "simulator") {
-              setModelStrategy("api");
-            }
-          }}
-        />
-
         {/* Desktop Session History */}
         <div className="hidden lg:flex rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 flex-1 min-h-[150px] flex-col">
           <div className="flex items-center justify-between mb-2.5 shrink-0">
@@ -724,10 +710,25 @@ export default function DebateRoom({
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-zinc-400 bg-zinc-950 p-3 text-xs text-white flex items-center gap-2 animate-fade-in"
+            className="rounded-xl border border-zinc-400 bg-zinc-950 p-3 text-xs text-white flex flex-wrap items-center justify-between gap-2 animate-fade-in"
           >
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span className="text-pretty">{error}</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="text-pretty">
+                {error === "NO_API_KEY"
+                  ? "No API key configured. Add a free Groq / Gemini / OpenRouter key in Settings, or switch Backend to Simulator."
+                  : error}
+              </span>
+            </div>
+            {(error === "NO_API_KEY" || error.includes("401")) && onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-2.5 py-1 rounded-md bg-white text-black font-mono text-[11px] font-semibold shrink-0 hover:bg-zinc-200"
+              >
+                Open API Settings
+              </button>
+            )}
           </div>
         )}
 

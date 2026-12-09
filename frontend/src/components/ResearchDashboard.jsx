@@ -3,7 +3,7 @@ import { FlaskConical, Play, Loader2, AlertTriangle } from "lucide-react";
 import { getBenchmarkJob, listBenchmarkRuns, startBenchmarkJob } from "../api/client";
 import { cn } from "../lib/cn";
 
-export default function ResearchDashboard({ modelStatus, apiConfig }) {
+export default function ResearchDashboard({ modelStatus, apiConfig, onOpenSettings }) {
   const [dataset, setDataset] = useState("all");
   const [strategy, setStrategy] = useState("simulator");
   const [budget, setBudget] = useState(4000);
@@ -31,7 +31,7 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
     const needsApi = strategy === "api" || strategy === "hybrid";
     const hasKey = Boolean(apiConfig?.api_key?.trim()) || apiConfig?.provider_id === "ollama";
     if (needsApi && !hasKey) {
-      setError("No API key configured. Enter your key in Debate Room -> Free LLM API first.");
+      setError("NO_API_KEY");
       return;
     }
 
@@ -215,10 +215,25 @@ export default function ResearchDashboard({ modelStatus, apiConfig }) {
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-zinc-400 bg-zinc-950 p-3.5 text-xs text-white flex items-center gap-2"
+          className="rounded-xl border border-zinc-400 bg-zinc-950 p-3.5 text-xs text-white flex flex-wrap items-center justify-between gap-2"
         >
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span className="text-pretty">{error}</span>
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="text-pretty">
+              {error === "NO_API_KEY"
+                ? "No API key configured. Add your free key in navbar Settings."
+                : error}
+            </span>
+          </div>
+          {error === "NO_API_KEY" && onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-2.5 py-1 rounded-md bg-white text-black font-mono text-[11px] font-semibold shrink-0 hover:bg-zinc-200"
+            >
+              Open API Settings
+            </button>
+          )}
         </div>
       )}
 
