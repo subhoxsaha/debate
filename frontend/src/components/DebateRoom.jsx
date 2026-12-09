@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Play,
+  ArrowUp,
   Loader2,
   History,
-  Cpu,
   CheckCircle2,
   AlertTriangle,
   Activity,
@@ -11,28 +10,30 @@ import {
   ChevronUp,
   Calculator,
   Sparkles,
-  Layers,
   Clock,
   SlidersHorizontal,
+  Plus,
+  X,
 } from "lucide-react";
 import { runDebateRest, streamDebateWebSocket } from "../api/client";
+import AgentAvatar from "./AgentAvatar";
 import { cn } from "../lib/cn";
 
 const PRESETS = [
   {
-    label: "RTX 2050",
+    label: "RTX 2050 Vision",
     question:
       "Should we use a CNN, Vision Transformer or hybrid architecture for detecting small objects on an RTX 2050?",
     constraints: "4 GB VRAM, >= 30 FPS FP16 inference",
   },
   {
-    label: "GSM8K",
+    label: "GSM8K Math",
     question:
       "A bakery makes 24 croissants per batch. It bakes 5 batches in the morning and 3 batches in the afternoon, then sells 140 croissants. How many croissants remain?",
     constraints: "Verify arithmetic step by step",
   },
   {
-    label: "GPQA",
+    label: "GPQA Science",
     question:
       "In transformer self-attention over N visual patches, how do memory and compute of standard global attention scale with N? Options: A) O(N), B) O(N log N), C) O(N^2), D) O(1).",
     constraints: "Answer with the option letter and derivation",
@@ -47,14 +48,7 @@ const PIPELINE_PHASES = [
   { id: "synthesize", label: "Synthesize", shortLabel: "Syn" },
 ];
 
-const AGENT_BADGE_STYLE = {
-  proposer: "bg-white text-black border-white",
-  critic: "bg-zinc-900 text-white border-zinc-400",
-  researcher: "bg-zinc-900 text-zinc-100 border-zinc-600",
-  alternative: "bg-zinc-950 text-zinc-300 border-zinc-700 border-dashed",
-  judge: "bg-zinc-200 text-black border-zinc-200",
-  synthesizer: "bg-white text-black border-white",
-};
+const ALL_ROLES = ["proposer", "critic", "researcher", "alternative", "judge", "synthesizer"];
 
 export default function DebateRoom({
   session,
@@ -70,8 +64,9 @@ export default function DebateRoom({
   apiConfig,
   onOpenSettings,
 }) {
-  const [question, setQuestion] = useState(PRESETS[0].question);
-  const [constraints, setConstraints] = useState(PRESETS[0].constraints);
+  const [question, setQuestion] = useState("");
+  const [submittedPrompt, setSubmittedPrompt] = useState(null);
+  const [constraints, setConstraints] = useState("");
   const [mode, setMode] = useState("hybrid_full");
   const [modelStrategy, setModelStrategy] = useState("simulator");
   const [diversityMode, setDiversityMode] = useState("hybrid");
@@ -79,9 +74,24 @@ export default function DebateRoom({
   const [tokenBudget, setTokenBudget] = useState(4500);
   const [running, setRunning] = useState(false);
 
-  const [showMobileOptions, setShowMobileOptions] = useState(false);
-  const [showMobileSessions, setShowMobileSessions] = useState(false);
+  const [showOpts, setShowOpts] = useState(false);
+  const [showSessionsDrawer, setShowSessionsDrawer] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
   const [autoSelectedStrategy, setAutoSelectedStrategy] = useState(false);
+
+  const [activePhase, setActivePhase] = useState(null);
+  const [phaseLabel, setPhaseLabel] = useState("");
+  const [thinkingAgent, setThinkingAgent] = useState(null);
+  const [thinkingStartedAt, setThinkingStartedAt] = useState(null);
+  const [elapsedSec, setElapsedSec] = useState("0.0");
+  const [liveTokens, setLiveTokens] = useState(0);
+  const [liveCalls, setLiveCalls] = useState(0);
+  const [liveSelection, setLiveSelection] = useState(null);
+  const [verificationChecks, setVerificationChecks] = useState([]);
+  const [statusLog, setStatusLog] = useState([]);
+  const [error, setError] = useState("");
+
+  const threadEndRef = useRef(null);
 
   useEffect(() => {
     if (autoSelectedStrategy || !modelStatus) return;
@@ -96,19 +106,6 @@ export default function DebateRoom({
     setAutoSelectedStrategy(true);
   }, [modelStatus, apiConfig, autoSelectedStrategy]);
 
-  const [activePhase, setActivePhase] = useState(null);
-  const [phaseLabel, setPhaseLabel] = useState("");
-  const [thinkingAgent, setThinkingAgent] = useState(null);
-  const [thinkingStartedAt, setThinkingStartedAt] = useState(null);
-  const [elapsedSec, setElapsedSec] = useState("0.0");
-  const [liveTokens, setLiveTokens] = useState(0);
-  const [liveCalls, setLiveCalls] = useState(0);
-  const [liveSelection, setLiveSelection] = useState(null);
-  const [verificationChecks, setVerificationChecks] = useState([]);
-  const [statusLog, setStatusLog] = useState([]);
-  const [showLog, setShowLog] = useState(false);
-  const [error, setError] = useState("");
-
   useEffect(() => {
     if (!running || !thinkingStartedAt) {
       setElapsedSec("0.0");
@@ -120,6 +117,10 @@ export default function DebateRoom({
     return () => clearInterval(timer);
   }, [running, thinkingStartedAt]);
 
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [liveArgs.length, thinkingAgent, session?.synthesis]);
+
   const pushLog = (msg) => {
     const ts = new Date().toLocaleTimeString([], {
       hour12: false,
@@ -130,9 +131,25 @@ export default function DebateRoom({
     setStatusLog((prev) => [...prev.slice(-24), { ts, msg }]);
   };
 
-  const handleRun = async (e) => {
-    e.preventDefault();
-    if (!question.trim() || running) return;
+  const resetForNewDebate = () => {
+    if (running) return;
+    setSession(null);
+    setLiveArgs([]);
+    setSubmittedPrompt(null);
+    setActivePhase(null);
+    setPhaseLabel("");
+    setLiveSelection(null);
+    setVerificationChecks([]);
+    setStatusLog([]);
+    setError("");
+    setQuestion("");
+    setConstraints("");
+  };
+
+  const submitDebate = async (promptText, promptConstraints) => {
+    const q = (promptText ?? question).trim();
+    const c = (promptConstraints ?? constraints).trim();
+    if (!q || running) return;
 
     const needsApi = modelStrategy === "api" || modelStrategy === "hybrid";
     const hasFrontendKey =
@@ -143,11 +160,14 @@ export default function DebateRoom({
       return;
     }
 
+    setShowOpts(false);
     setRunning(true);
     setIsComputing?.(true);
     setError("");
     setLiveArgs([]);
     setSession(null);
+    setSubmittedPrompt({ question: q, constraints: c, mode, modelStrategy });
+    setQuestion("");
     setActivePhase("classify");
     setPhaseLabel("Initializing pipeline...");
     setThinkingAgent(null);
@@ -160,8 +180,8 @@ export default function DebateRoom({
     pushLog("Opening WebSocket execution stream...");
 
     const payload = {
-      question: question.trim(),
-      constraints: constraints.trim(),
+      question: q,
+      constraints: c,
       mode,
       model_strategy: modelStrategy,
       model_diversity_mode: diversityMode,
@@ -191,7 +211,7 @@ export default function DebateRoom({
             );
           } else if (msg.type === "verification_checks") {
             setVerificationChecks(msg.data.checks || []);
-            pushLog(`Background SymPy verified ${msg.data.checks?.length || 0} expression(s).`);
+            pushLog(`SymPy verified ${msg.data.checks?.length || 0} expression(s).`);
           } else if (msg.type === "agent_thinking") {
             setThinkingAgent(msg.data);
             setThinkingStartedAt(Date.now());
@@ -218,11 +238,11 @@ export default function DebateRoom({
             finished = true;
             setSession(msg.data);
             setActivePhase("synthesize");
-            setPhaseLabel("Execution completed");
+            setPhaseLabel("Completed");
             setThinkingAgent(null);
             setRunning(false);
             setIsComputing?.(false);
-            pushLog("Debate pipeline finalized & persisted.");
+            pushLog("Debate finalized & persisted.");
             onCompleted?.();
           } else if (msg.type === "error") {
             finished = true;
@@ -259,8 +279,29 @@ export default function DebateRoom({
     }
   };
 
+  const handleSubmitForm = (e) => {
+    e.preventDefault();
+    submitDebate();
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitDebate();
+    }
+  };
+
   const displayedArgs =
     session?.rounds?.length > 0 ? session.rounds.flatMap((r) => r.arguments) : liveArgs;
+
+  const activePrompt = session
+    ? {
+        question: session.request.question,
+        constraints: session.request.constraints,
+        mode: session.request.mode,
+        modelStrategy: session.request.model_strategy,
+      }
+    : submittedPrompt;
 
   const activeSelection = session?.selection || liveSelection;
   const shownTokens = session?.metrics?.total_tokens ?? liveTokens;
@@ -268,423 +309,311 @@ export default function DebateRoom({
   const callBudget = Math.max(6, Math.floor(Number(tokenBudget) / 180));
   const tokenRatio = Math.min(1, shownTokens / Math.max(1, Number(tokenBudget)));
   const currentPhaseIdx = PIPELINE_PHASES.findIndex((p) => p.id === activePhase);
+  const hasConversation = Boolean(activePrompt || displayedArgs.length > 0 || running);
 
   return (
-    <div className="flex flex-col lg:grid lg:grid-cols-12 gap-2.5 sm:gap-4 flex-1 min-h-0">
-      {/* LEFT RAIL (Composer + Free API + Desktop Sessions) */}
-      <div className="lg:col-span-4 flex flex-col gap-2.5 sm:gap-3 min-h-0 lg:overflow-y-auto pr-0 lg:pr-0.5">
-        <form
-          onSubmit={handleRun}
-          className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 space-y-2.5 sm:space-y-3 shrink-0"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[11px] sm:text-xs font-semibold uppercase text-zinc-200 text-balance flex items-center gap-1.5 shrink-0">
-              <Layers className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.8} />
-              Challenge
-            </h2>
-            <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-              {PRESETS.map((p) => (
-                <button
-                  type="button"
-                  key={p.label}
-                  onClick={() => {
-                    setQuestion(p.question);
-                    setConstraints(p.constraints);
-                  }}
-                  className="text-[10px] font-mono px-2 py-0.5 rounded border border-zinc-800 bg-zinc-900 hover:border-zinc-500 hover:text-white text-zinc-400 whitespace-nowrap transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="challenge-question" className="sr-only">
-              Problem or question
-            </label>
-            <textarea
-              id="challenge-question"
-              rows={2}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Enter a technical, math, coding, or science problem..."
-              className="w-full rounded-lg bg-black border border-zinc-800 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs text-zinc-100 placeholder:text-zinc-600 sm:min-h-[68px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-            />
-          </div>
-
-          {/* Primary Controls Row */}
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <div>
-              <label
-                htmlFor="debate-mode-select"
-                className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
-              >
-                Mode
-              </label>
-              <select
-                id="debate-mode-select"
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-                className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-              >
-                <option value="hybrid_full">E6 · Full Proposed</option>
-                <option value="adaptive_fixed">E5 · Adaptive</option>
-                <option value="structured">E4 · Structured</option>
-                <option value="fixed_debate">E3 · Fixed</option>
-                <option value="independent">E2 · Independent</option>
-                <option value="single_llm">E1 · Single LLM</option>
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="model-backend-select"
-                className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
-              >
-                Backend
-              </label>
-              <select
-                id="model-backend-select"
-                value={modelStrategy}
-                onChange={(e) => setModelStrategy(e.target.value)}
-                className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-              >
-                <option value="simulator">Simulator (Demo)</option>
-                <option value="api">
-                  Free External API {apiConfig?.api_key?.trim() || apiConfig?.provider_id === "ollama" ? "✓" : ""}
-                </option>
-                <option
-                  value="shared_local"
-                  disabled={!modelStatus?.strategies_ready?.shared_local}
-                >
-                  RTX 2050 4-bit {modelStatus?.strategies_ready?.shared_local ? "✓" : "(Local GPU)"}
-                </option>
-                <option
-                  value="hybrid"
-                  disabled={!modelStatus?.strategies_ready?.shared_local}
-                >
-                  Hybrid Local+API {modelStatus?.strategies_ready?.shared_local ? "" : "(Local GPU)"}
-                </option>
-              </select>
-            </div>
-          </div>
-
-          {/* Advanced Options: Always shown on sm+, collapsible on mobile */}
-          <div
-            className={cn(
-              "grid-cols-2 gap-2 text-[11px]",
-              showMobileOptions ? "grid animate-fade-in" : "hidden sm:grid"
-            )}
+    <div className="flex flex-1 min-h-0 gap-3 relative">
+      {/* Desktop Sessions Sidebar (Compact Left Rail) */}
+      <aside className="hidden lg:flex w-64 xl:w-72 shrink-0 flex-col rounded-xl border border-zinc-800 bg-zinc-950 p-3 min-h-0">
+        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b border-zinc-900 shrink-0">
+          <span className="text-xs font-semibold uppercase text-zinc-300 flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5 text-zinc-500" />
+            Sessions <span className="font-mono tabular-nums text-zinc-500">({history.length})</span>
+          </span>
+          <button
+            type="button"
+            onClick={resetForNewDebate}
+            disabled={running}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-[10px] font-mono font-semibold"
           >
-            <div className="col-span-2">
-              <label
-                htmlFor="challenge-constraints"
-                className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
-              >
-                Constraints
-              </label>
-              <input
-                id="challenge-constraints"
-                value={constraints}
-                onChange={(e) => setConstraints(e.target.value)}
-                className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-              />
-            </div>
+            <Plus className="w-3 h-3" /> New
+          </button>
+        </div>
 
-            <div>
-              <label
-                htmlFor="diversity-select"
-                className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
-              >
-                Diversity
-              </label>
-              <select
-                id="diversity-select"
-                value={diversityMode}
-                onChange={(e) => setDiversityMode(e.target.value)}
-                className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-              >
-                <option value="hybrid">Diverse Models</option>
-                <option value="same_model">Same Model</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <div>
-                <label
-                  htmlFor="max-rounds-input"
-                  className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
+        {history.length === 0 ? (
+          <p className="text-xs text-zinc-600 my-auto text-center text-pretty">
+            No saved debates yet.
+          </p>
+        ) : (
+          <div className="space-y-1.5 overflow-y-auto pr-0.5 flex-1">
+            {history.map((item) => {
+              const selected = session?.session_id === item.session_id;
+              return (
+                <button
+                  key={item.session_id}
+                  onClick={() => {
+                    onSelectHistory(item);
+                    setSubmittedPrompt(null);
+                  }}
+                  className={cn(
+                    "w-full text-left rounded-lg border px-2.5 py-2 transition-transform duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
+                    selected
+                      ? "border-white bg-zinc-900 text-white"
+                      : "border-zinc-900 bg-black/70 hover:border-zinc-700 text-zinc-300"
+                  )}
                 >
-                  Rounds
-                </label>
-                <input
-                  id="max-rounds-input"
-                  type="number"
-                  min={1}
-                  max={6}
-                  value={maxRounds}
-                  onChange={(e) => setMaxRounds(e.target.value)}
-                  className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="token-budget-input"
-                  className="block text-zinc-500 mb-0.5 sm:mb-1 font-mono uppercase text-[10px]"
-                >
-                  Tokens
-                </label>
-                <input
-                  id="token-budget-input"
-                  type="number"
-                  min={500}
-                  max={20000}
-                  step={250}
-                  value={tokenBudget}
-                  onChange={(e) => setTokenBudget(e.target.value)}
-                  className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1.5 text-zinc-200 font-mono tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
-                />
-              </div>
-            </div>
+                  <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-1">
+                    <span>{item.request.mode}</span>
+                    <span>{item.metrics.total_tokens} tok</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
+        )}
+      </aside>
 
-          <div className="flex items-center gap-2">
+      {/* Main Chat-First Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-0">
+        {/* Compact Top Chat Utility Bar (Mobile Sessions + New + Live Telemetry Summary) */}
+        <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              aria-expanded={showMobileOptions}
-              aria-label="Toggle advanced options"
-              onClick={() => setShowMobileOptions((v) => !v)}
-              className="sm:hidden inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-black px-2.5 py-2 text-[11px] font-mono text-zinc-300 hover:border-zinc-600 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white shrink-0"
+              onClick={() => setShowSessionsDrawer((v) => !v)}
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-950 text-[11px] font-mono text-zinc-300 hover:border-zinc-600"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{showMobileOptions ? "Less" : "Tune"}</span>
+              <History className="w-3 h-3" />
+              <span>Sessions ({history.length})</span>
             </button>
-
-            <button
-              type="submit"
-              disabled={running}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 px-4 py-2 text-xs font-semibold transition-transform duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              {running ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Computing...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Launch Debate</span>
-                </>
-              )}
-            </button>
+            {hasConversation && (
+              <button
+                type="button"
+                onClick={resetForNewDebate}
+                disabled={running}
+                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-black text-[11px] font-mono font-semibold disabled:opacity-40"
+              >
+                <Plus className="w-3 h-3" /> New
+              </button>
+            )}
           </div>
-        </form>
 
-        {/* Desktop Session History */}
-        <div className="hidden lg:flex rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 flex-1 min-h-[150px] flex-col">
-          <div className="flex items-center justify-between mb-2.5 shrink-0">
-            <h3 className="text-xs font-semibold uppercase text-zinc-300 text-balance flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.8} />
-              <span>Sessions</span>
-              <span className="font-mono tabular-nums text-zinc-500">({history.length})</span>
-            </h3>
-          </div>
-          {history.length === 0 ? (
-            <p className="text-xs text-zinc-600 my-auto text-center text-pretty">
-              No prior sessions saved.
-            </p>
-          ) : (
-            <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
-              {history.map((item) => {
-                const selected = session?.session_id === item.session_id;
-                return (
-                  <button
-                    key={item.session_id}
-                    onClick={() => onSelectHistory(item)}
-                    className={cn(
-                      "w-full text-left rounded-lg border px-3 py-2 transition-transform duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
-                      selected
-                        ? "border-white bg-zinc-900 text-white"
-                        : "border-zinc-800/80 bg-black/60 hover:border-zinc-600 text-zinc-300"
-                    )}
-                  >
-                    <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
-                    <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-1">
-                      <span>
-                        {item.request.mode} · {item.request.model_strategy}
-                      </span>
-                      <span>{item.metrics.total_tokens} tok</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* RIGHT STAGE: Background Model Telemetry + Live Debate Stream */}
-      <div className="lg:col-span-8 flex flex-col gap-2.5 sm:gap-3 min-h-0 lg:overflow-y-auto pr-0 lg:pr-0.5">
-        {/* Background Model Calculation Telemetry Panel */}
-        <section
-          aria-label="Background Model Execution"
-          className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 space-y-2.5 sm:space-y-3 shrink-0"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="relative flex items-center justify-center shrink-0">
-                {running && (
-                  <span className="absolute inset-0 rounded-full border border-white animate-pulse-ring" />
-                )}
-                <Activity
-                  className={cn("w-3.5 h-3.5 sm:w-4 sm:h-4", running ? "text-white" : "text-zinc-500")}
-                  strokeWidth={1.8}
-                />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-[11px] sm:text-xs font-semibold uppercase text-zinc-200 text-balance">
-                  Background Compute
-                </h2>
-                <p
-                  aria-live="polite"
-                  className="text-[10px] sm:text-[11px] font-mono tabular-nums text-zinc-500 truncate"
-                >
-                  {running
-                    ? phaseLabel || "Orchestrating agents..."
-                    : session
-                    ? `${(session.metrics.total_latency_ms / 1000).toFixed(2)}s · Stop: ${session.metrics.stop_reason}`
-                    : "Idle · Ready"}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums">
-              <div className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded border border-zinc-800 bg-black text-zinc-300">
+          {hasConversation && (
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums ml-auto">
+              <span className="px-2 py-0.5 rounded border border-zinc-800 bg-zinc-950 text-zinc-300">
                 <span className="text-white font-semibold">{shownTokens}</span>/{tokenBudget} tok
-              </div>
-              <div className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded border border-zinc-800 bg-black text-zinc-300">
+              </span>
+              <span className="px-2 py-0.5 rounded border border-zinc-800 bg-zinc-950 text-zinc-300">
                 <span className="text-white font-semibold">{shownCalls}</span>/{callBudget} calls
-              </div>
+              </span>
               {session?.metrics && (
-                <div className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded border border-zinc-800 bg-black text-zinc-300">
+                <span className="hidden sm:inline-block px-2 py-0.5 rounded border border-zinc-800 bg-zinc-950 text-zinc-300">
                   <span className="text-white font-semibold">
                     {(session.metrics.convergence_score * 100).toFixed(0)}%
                   </span>{" "}
                   conv
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 5-Stage Pipeline Stepper (short labels on mobile, full on sm+) */}
-          <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
-            {PIPELINE_PHASES.map((p, idx) => {
-              const isDone =
-                session?.status === "completed" ||
-                (currentPhaseIdx > idx && activePhase !== null);
-              const isCurrent = running && activePhase === p.id;
-              return (
-                <div
-                  key={p.id}
-                  className={cn(
-                    "rounded border px-1.5 sm:px-2 py-1 sm:py-1.5 text-[10px] sm:text-[11px] font-mono flex items-center justify-between gap-1 transition-opacity duration-150 ease-out",
-                    isCurrent
-                      ? "border-white bg-white text-black font-semibold"
-                      : isDone
-                      ? "border-zinc-700 bg-zinc-900 text-zinc-200"
-                      : "border-zinc-900 bg-black text-zinc-600"
-                  )}
-                >
-                  <span className="sm:hidden truncate">{p.shortLabel}</span>
-                  <span className="hidden sm:inline truncate">{p.label}</span>
-                  {isCurrent ? (
-                    <Loader2 className="w-2.5 h-2.5 sm:w-3 sm:h-3 animate-spin shrink-0" />
-                  ) : isDone ? (
-                    <CheckCircle2 className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Compositor-Only Token Budget Bar */}
-          <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
-            <div
-              className={cn(
-                "h-full w-full bg-white origin-left transition-transform duration-200 ease-out",
-                running && "shimmer-bar"
-              )}
-              style={{ transform: `scaleX(${tokenRatio})` }}
-            />
-          </div>
-
-          {/* Active Background Model Computation Banner */}
-          {running && thinkingAgent && (
-            <div className="rounded-lg border border-zinc-700 bg-zinc-900/90 p-2.5 sm:p-3 flex items-center justify-between gap-2 shimmer-bar animate-fade-in">
-              <div className="flex items-center gap-2 min-w-0">
-                <Cpu className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white animate-pulse shrink-0" strokeWidth={1.8} />
-                <div className="text-[11px] sm:text-xs min-w-0 truncate">
-                  <span className="font-semibold text-white uppercase">
-                    {thinkingAgent.agent}
-                  </span>
-                  <span className="text-zinc-400 font-mono tabular-nums">
-                    {" "}
-                    R{thinkingAgent.round_num}
-                  </span>
-                  <span className="mx-1.5 text-zinc-600">·</span>
-                  <span className="font-mono text-zinc-300">{thinkingAgent.model_name}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 text-[11px] sm:text-xs font-mono tabular-nums text-zinc-200 shrink-0">
-                <Clock className="w-3 h-3 text-zinc-400" />
-                <span>{elapsedSec}s</span>
-              </div>
-            </div>
-          )}
-
-          {/* Adaptive Selection & SymPy Background Checks */}
-          {(activeSelection || verificationChecks.length > 0) && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-2 text-[10px] sm:text-[11px]">
-              {activeSelection && (
-                <div className="rounded-lg border border-zinc-800 bg-black/80 px-2.5 py-1.5 sm:px-3 sm:py-2 min-w-0">
-                  <div className="font-mono uppercase text-[9px] sm:text-[10px] text-zinc-500">
-                    Router ({activeSelection.problem_type} · {activeSelection.complexity})
-                  </div>
-                  <div className="text-zinc-300 truncate">
-                    {activeSelection.selected_agents.join(", ")}
-                  </div>
-                </div>
-              )}
-              {verificationChecks.length > 0 && (
-                <div className="rounded-lg border border-zinc-800 bg-black/80 px-2.5 py-1.5 sm:px-3 sm:py-2 min-w-0">
-                  <div className="font-mono uppercase text-[9px] sm:text-[10px] text-zinc-500 flex items-center gap-1">
-                    <Calculator className="w-3 h-3" /> SymPy / AST Grounding
-                  </div>
-                  <div className="text-zinc-200 font-mono truncate tabular-nums">
-                    {verificationChecks.join(" | ")}
-                  </div>
-                </div>
+                </span>
               )}
             </div>
           )}
+        </div>
 
-          {/* Toggleable Execution Telemetry Log */}
-          {statusLog.length > 0 && (
-            <div>
+        {/* Mobile Sessions Drawer Overlay */}
+        {showSessionsDrawer && (
+          <div className="lg:hidden mb-2 rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2 max-h-56 overflow-y-auto animate-fade-in shrink-0">
+            <div className="flex items-center justify-between text-xs font-semibold text-white">
+              <span>Recent Sessions</span>
               <button
                 type="button"
-                aria-expanded={showLog}
-                onClick={() => setShowLog((v) => !v)}
-                className="text-[10px] sm:text-[11px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+                onClick={() => setShowSessionsDrawer(false)}
+                aria-label="Close sessions"
+                className="p-1 text-zinc-400 hover:text-white"
               >
-                {showLog ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                <span>
-                  Event Trace (<span className="tabular-nums">{statusLog.length}</span>)
-                </span>
+                <X className="w-3.5 h-3.5" />
               </button>
-              {showLog && (
-                <div className="mt-1.5 rounded-lg border border-zinc-800 bg-black p-2 max-h-28 overflow-y-auto space-y-1 font-mono tabular-nums text-[10px] sm:text-[11px] animate-fade-in">
+            </div>
+            {history.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-2 text-center">No saved sessions.</p>
+            ) : (
+              history.map((item) => (
+                <button
+                  key={item.session_id}
+                  onClick={() => {
+                    onSelectHistory(item);
+                    setSubmittedPrompt(null);
+                    setShowSessionsDrawer(false);
+                  }}
+                  className={cn(
+                    "w-full text-left rounded-lg border px-2.5 py-2",
+                    session?.session_id === item.session_id
+                      ? "border-white bg-zinc-900 text-white"
+                      : "border-zinc-800 bg-black text-zinc-300"
+                  )}
+                >
+                  <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
+                  <div className="flex justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-0.5">
+                    <span>{item.request.mode}</span>
+                    <span>{item.metrics.total_tokens} tok</span>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
+        {health?.storage_warning && (
+          <div
+            role="status"
+            className="mb-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-[11px] font-mono text-zinc-300 flex items-center gap-2 shrink-0"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{health.storage_warning}</span>
+          </div>
+        )}
+
+        {/* Scrollable Chat Thread Area */}
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 sm:pr-1 space-y-2.5 sm:space-y-3">
+          {/* Empty Welcome State with Distinct Agent Avatars + Quick Prompts */}
+          {!hasConversation && (
+            <div className="h-full flex flex-col items-center justify-center text-center px-3 py-6 space-y-4 animate-fade-in">
+              <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+                {ALL_ROLES.map((r) => (
+                  <AgentAvatar key={r} role={r} size="md" />
+                ))}
+              </div>
+              <div className="space-y-1 max-w-lg">
+                <h2 className="text-sm sm:text-base font-semibold text-white text-balance">
+                  Multi-Agent Debate & Reasoning
+                </h2>
+                <p className="text-xs text-zinc-400 text-pretty">
+                  Ask a complex engineering, math, coding, or science question below. Specialized agents debate, verify with SymPy, and preserve unresolved trade-offs.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-2xl">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      setQuestion(p.question);
+                      setConstraints(p.constraints);
+                    }}
+                    className="text-left rounded-xl border border-zinc-800 bg-zinc-950 hover:border-zinc-500 p-2.5 sm:p-3 transition-transform duration-150 ease-out active:scale-[0.98]"
+                  >
+                    <div className="text-[11px] font-mono font-semibold text-white">{p.label}</div>
+                    <div className="text-[11px] text-zinc-400 line-clamp-2 mt-1 text-pretty">
+                      {p.question}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* User Submitted Challenge Bubble */}
+          {activePrompt && (
+            <div className="flex justify-end animate-fade-slide-up">
+              <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl rounded-tr-sm border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 space-y-1">
+                <p className="text-xs sm:text-sm text-white leading-relaxed text-pretty">
+                  {activePrompt.question}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+                  <span className="px-1.5 py-0.5 rounded bg-black border border-zinc-800">
+                    {activePrompt.mode}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-black border border-zinc-800">
+                    {activePrompt.modelStrategy}
+                  </span>
+                  {activePrompt.constraints && (
+                    <span className="truncate max-w-[220px]">{activePrompt.constraints}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Background Model Compute Strip (Inside Conversation Flow) */}
+          {hasConversation && (
+            <section
+              aria-label="Background Compute Pipeline"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3 space-y-2 animate-fade-in"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Activity
+                    className={cn("w-3.5 h-3.5 shrink-0", running ? "text-white animate-pulse" : "text-zinc-500")}
+                  />
+                  <span className="text-[11px] font-mono text-zinc-300 truncate">
+                    {running
+                      ? phaseLabel || "Running agents..."
+                      : session
+                      ? `${(session.metrics.total_latency_ms / 1000).toFixed(2)}s · stop: ${session.metrics.stop_reason}`
+                      : "Pipeline ready"}
+                  </span>
+                </div>
+                {statusLog.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={showTrace}
+                    onClick={() => setShowTrace((v) => !v)}
+                    className="text-[10px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 shrink-0"
+                  >
+                    {showTrace ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    Trace ({statusLog.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-5 gap-1">
+                {PIPELINE_PHASES.map((p, idx) => {
+                  const isDone =
+                    session?.status === "completed" ||
+                    (currentPhaseIdx > idx && activePhase !== null);
+                  const isCurrent = running && activePhase === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={cn(
+                        "rounded border px-1.5 py-1 text-[10px] font-mono flex items-center justify-between gap-1",
+                        isCurrent
+                          ? "border-white bg-white text-black font-semibold"
+                          : isDone
+                          ? "border-zinc-700 bg-zinc-900 text-zinc-200"
+                          : "border-zinc-900 bg-black text-zinc-600"
+                      )}
+                    >
+                      <span className="sm:hidden truncate">{p.shortLabel}</span>
+                      <span className="hidden sm:inline truncate">{p.label}</span>
+                      {isCurrent ? (
+                        <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
+                      ) : isDone ? (
+                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
+                <div
+                  className={cn(
+                    "h-full w-full bg-white origin-left transition-transform duration-200 ease-out",
+                    running && "shimmer-bar"
+                  )}
+                  style={{ transform: `scaleX(${tokenRatio})` }}
+                />
+              </div>
+
+              {(activeSelection || verificationChecks.length > 0) && (
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                  {activeSelection && (
+                    <span className="px-2 py-0.5 rounded border border-zinc-800 bg-black text-zinc-300 truncate max-w-full">
+                      Router [{activeSelection.problem_type}/{activeSelection.complexity}]:{" "}
+                      {activeSelection.selected_agents.join(", ")}
+                    </span>
+                  )}
+                  {verificationChecks.length > 0 && (
+                    <span className="px-2 py-0.5 rounded border border-zinc-800 bg-black text-zinc-200 inline-flex items-center gap-1 truncate max-w-full">
+                      <Calculator className="w-3 h-3 shrink-0" />
+                      {verificationChecks.join(" | ")}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {showTrace && statusLog.length > 0 && (
+                <div className="rounded-lg border border-zinc-800 bg-black p-2 max-h-28 overflow-y-auto space-y-0.5 font-mono tabular-nums text-[10px] animate-fade-in">
                   {statusLog.map((entry, idx) => (
                     <div key={idx} className="text-zinc-400 flex gap-2">
                       <span className="text-zinc-600 shrink-0">{entry.ts}</span>
@@ -693,206 +622,321 @@ export default function DebateRoom({
                   ))}
                 </div>
               )}
-            </div>
+            </section>
           )}
-        </section>
 
-        {health?.storage_warning && (
-          <div
-            role="status"
-            className="rounded-xl border border-zinc-700 bg-zinc-950 p-2.5 text-[11px] font-mono text-zinc-300 flex items-center gap-2"
-          >
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{health.storage_warning}</span>
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-zinc-400 bg-zinc-950 p-3 text-xs text-white flex flex-wrap items-center justify-between gap-2 animate-fade-in"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span className="text-pretty">
-                {error === "NO_API_KEY"
-                  ? "No API key configured. Add a free Groq / Gemini / OpenRouter key in Settings, or switch Backend to Simulator."
-                  : error}
-              </span>
-            </div>
-            {(error === "NO_API_KEY" || error.includes("401")) && onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="px-2.5 py-1 rounded-md bg-white text-black font-mono text-[11px] font-semibold shrink-0 hover:bg-zinc-200"
-              >
-                Open API Settings
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Final Synthesized Verdict Banner */}
-        {session?.synthesis && (
-          <div className="rounded-xl border border-white bg-white text-black p-3 sm:p-4 space-y-1.5 sm:space-y-2 animate-fade-slide-up shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-[11px] sm:text-xs font-bold uppercase text-balance flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" strokeWidth={2} />
-                Final Synthesized Answer
-              </h3>
-              <span className="text-[10px] sm:text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-black text-white">
-                conf {(session.synthesis.confidence * 100).toFixed(0)}% ·{" "}
-                {session.metrics.total_tokens} tok
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm font-medium leading-relaxed text-pretty">
-              {session.synthesis.conclusion}
-            </p>
-            {session.synthesis.extracted_answer && (
-              <div className="text-[11px] sm:text-xs font-mono tabular-nums">
-                Answer: <span className="font-bold underline">{session.synthesis.extracted_answer}</span>
-              </div>
-            )}
-            {session.synthesis.unresolved_disagreements?.length > 0 && (
-              <div className="text-[11px] sm:text-xs text-zinc-700 flex items-center gap-1.5 pt-1 border-t border-zinc-200">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span className="tabular-nums">
-                  {session.synthesis.unresolved_disagreements.length} unresolved disagreement(s) in Judge tab.
+          {/* Error Alert */}
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl border border-zinc-400 bg-zinc-950 p-3 text-xs text-white flex flex-wrap items-center justify-between gap-2 animate-fade-in"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span className="text-pretty">
+                  {error === "NO_API_KEY"
+                    ? "No API key configured. Add a free Groq / Gemini / OpenRouter key in Settings, or switch Backend to Simulator."
+                    : error}
                 </span>
               </div>
-            )}
-          </div>
-        )}
-
-        {/* Live Structured Argument Stream */}
-        <div className="space-y-2 sm:space-y-2.5 pb-1">
-          {displayedArgs.length === 0 && !running && (
-            <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 p-6 sm:p-10 text-center text-xs text-zinc-500">
-              <p className="text-pretty">
-                Tap <span className="text-white font-semibold">Launch Debate</span> to watch agents reason, challenge, verify, and synthesize live.
-              </p>
+              {(error === "NO_API_KEY" || error.includes("401")) && onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-2.5 py-1 rounded-md bg-white text-black font-mono text-[11px] font-semibold shrink-0 hover:bg-zinc-200"
+                >
+                  Open API Settings
+                </button>
+              )}
             </div>
           )}
 
+          {/* Streamed Agent Turn Bubbles with Distinct Avatars */}
           {displayedArgs.map((arg) => (
             <article
               key={arg.id}
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 space-y-1.5 sm:space-y-2 animate-fade-slide-up"
+              className="flex items-start gap-2.5 sm:gap-3 animate-fade-slide-up"
             >
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                  <span
-                    className={cn(
-                      "text-[10px] sm:text-[11px] font-mono font-semibold px-2 py-0.5 rounded border uppercase",
-                      AGENT_BADGE_STYLE[arg.agent] || "bg-zinc-900 text-zinc-200 border-zinc-700"
-                    )}
-                  >
-                    {arg.agent}
-                  </span>
-                  <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-zinc-500">
-                    R{arg.round_num}
-                  </span>
-                  <span className="text-[10px] sm:text-[11px] font-mono text-zinc-600 truncate">
-                    {arg.model_used}
-                  </span>
-                </div>
-                <div className="text-[10px] sm:text-[11px] font-mono tabular-nums text-zinc-400">
-                  {(arg.confidence * 100).toFixed(0)}% · {arg.tokens_used} tok · {arg.latency_ms}ms
-                </div>
-              </div>
-
-              <p className="text-xs sm:text-sm font-medium text-white leading-snug text-pretty">
-                {arg.claim}
-              </p>
-              <p className="text-[11px] sm:text-xs text-zinc-400 leading-relaxed text-pretty">
-                {arg.reasoning}
-              </p>
-
-              {arg.evidence?.length > 0 && (
-                <div className="flex flex-wrap gap-1 pt-0.5">
-                  {arg.evidence.map((ev, idx) => (
-                    <span
-                      key={idx}
-                      className="text-[10px] sm:text-[11px] font-mono bg-black border border-zinc-800 text-zinc-300 px-2 py-0.5 rounded"
-                    >
-                      {ev}
+              <AgentAvatar role={arg.agent} size="md" className="mt-0.5" />
+              <div className="flex-1 min-w-0 rounded-2xl rounded-tl-sm border border-zinc-800 bg-zinc-950 p-3 sm:p-3.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-semibold uppercase text-white">
+                      {arg.agent}
                     </span>
-                  ))}
+                    <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                      R{arg.round_num}
+                    </span>
+                    <span className="text-[10px] font-mono text-zinc-600 truncate">
+                      {arg.model_used}
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-mono tabular-nums text-zinc-400">
+                    {(arg.confidence * 100).toFixed(0)}% · {arg.tokens_used} tok · {arg.latency_ms}ms
+                  </div>
                 </div>
-              )}
+
+                <p className="text-xs sm:text-sm font-medium text-white leading-snug text-pretty">
+                  {arg.claim}
+                </p>
+                <p className="text-[11px] sm:text-xs text-zinc-400 leading-relaxed text-pretty">
+                  {arg.reasoning}
+                </p>
+
+                {arg.evidence?.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {arg.evidence.map((ev, idx) => (
+                      <span
+                        key={idx}
+                        className="text-[10px] sm:text-[11px] font-mono bg-black border border-zinc-800 text-zinc-300 px-2 py-0.5 rounded"
+                      >
+                        {ev}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </article>
           ))}
 
-          {/* Structural Skeleton Card While Next Agent Computes */}
+          {/* Live Thinking Skeleton Bubble with Computing Agent Avatar */}
           {running && thinkingAgent && (
-            <div
-              aria-hidden="true"
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 sm:p-4 space-y-2.5 shimmer-bar animate-fade-in"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] sm:text-[11px] font-mono uppercase px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-300">
-                  {thinkingAgent.agent} · computing
-                </span>
-                <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-zinc-500">
-                  {elapsedSec}s
-                </span>
+            <div className="flex items-start gap-2.5 sm:gap-3 animate-fade-in">
+              <AgentAvatar role={thinkingAgent.agent} size="md" className="mt-0.5 animate-pulse" />
+              <div className="flex-1 min-w-0 rounded-2xl rounded-tl-sm border border-zinc-700 bg-zinc-950 p-3 space-y-2 shimmer-bar">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-white uppercase font-semibold truncate">
+                    {thinkingAgent.agent} R{thinkingAgent.round_num} · {thinkingAgent.model_name}
+                  </span>
+                  <span className="tabular-nums text-zinc-300 flex items-center gap-1 shrink-0">
+                    <Clock className="w-3 h-3" /> {elapsedSec}s
+                  </span>
+                </div>
+                <div className="h-3 w-3/4 rounded bg-zinc-900" />
+                <div className="h-2.5 w-5/6 rounded bg-zinc-900/70" />
               </div>
-              <div className="h-3 w-3/4 rounded bg-zinc-900" />
-              <div className="h-2.5 w-full rounded bg-zinc-900/80" />
-              <div className="h-2.5 w-5/6 rounded bg-zinc-900/60" />
             </div>
           )}
+
+          {/* Final Synthesized Verdict Hero Card */}
+          {session?.synthesis && (
+            <div className="flex items-start gap-2.5 sm:gap-3 animate-fade-slide-up">
+              <AgentAvatar role="synthesizer" size="md" className="mt-0.5" />
+              <div className="flex-1 min-w-0 rounded-2xl rounded-tl-sm border border-white bg-white text-black p-3.5 sm:p-4 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Final Synthesized Answer
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-black text-white">
+                    conf {(session.synthesis.confidence * 100).toFixed(0)}% · {session.metrics.total_tokens} tok
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-medium leading-relaxed text-pretty">
+                  {session.synthesis.conclusion}
+                </p>
+                {session.synthesis.extracted_answer && (
+                  <div className="text-xs font-mono tabular-nums">
+                    Answer: <span className="font-bold underline">{session.synthesis.extracted_answer}</span>
+                  </div>
+                )}
+                {session.synthesis.unresolved_disagreements?.length > 0 && (
+                  <div className="text-[11px] text-zinc-700 flex items-center gap-1.5 pt-1 border-t border-zinc-200">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="tabular-nums">
+                      {session.synthesis.unresolved_disagreements.length} unresolved disagreement(s) in Judge tab.
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div ref={threadEndRef} />
         </div>
 
-        {/* Mobile Collapsible Recent Sessions Drawer (Placed after Debate Feed) */}
-        <div className="lg:hidden rounded-xl border border-zinc-800 bg-zinc-950 p-3 shrink-0">
-          <button
-            type="button"
-            aria-expanded={showMobileSessions}
-            onClick={() => setShowMobileSessions((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-semibold uppercase text-zinc-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white rounded"
-          >
-            <span className="flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-zinc-500" />
-              Recent Sessions (<span className="font-mono tabular-nums">{history.length}</span>)
-            </span>
-            {showMobileSessions ? (
-              <ChevronUp className="w-4 h-4 text-zinc-400" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-400" />
-            )}
-          </button>
+        {/* BOTTOM PINNED COMPACT CHAT COMPOSER WITH OPTIONS */}
+        <form
+          onSubmit={handleSubmitForm}
+          className="shrink-0 pt-2"
+        >
+          {showOpts && (
+            <div className="mb-2 rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 sm:p-3 space-y-2 text-[11px] animate-fade-slide-up">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono uppercase text-[10px] text-zinc-400">
+                  Debate Tuning & Presets
+                </span>
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {PRESETS.map((p) => (
+                    <button
+                      type="button"
+                      key={p.label}
+                      onClick={() => {
+                        setQuestion(p.question);
+                        setConstraints(p.constraints);
+                      }}
+                      className="text-[10px] font-mono px-2 py-0.5 rounded border border-zinc-800 bg-black hover:border-zinc-500 text-zinc-300 whitespace-nowrap"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          {showMobileSessions && (
-            <div className="mt-2.5 space-y-1.5 max-h-56 overflow-y-auto animate-fade-in">
-              {history.length === 0 ? (
-                <p className="text-xs text-zinc-600 py-2 text-center">No prior sessions saved.</p>
-              ) : (
-                history.map((item) => (
-                  <button
-                    key={item.session_id}
-                    onClick={() => {
-                      onSelectHistory(item);
-                      setShowMobileSessions(false);
-                    }}
-                    className={cn(
-                      "w-full text-left rounded-lg border px-2.5 py-2",
-                      session?.session_id === item.session_id
-                        ? "border-white bg-zinc-900 text-white"
-                        : "border-zinc-800 bg-black text-zinc-300"
-                    )}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div className="sm:col-span-2">
+                  <label htmlFor="chat-constraints" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                    Constraints
+                  </label>
+                  <input
+                    id="chat-constraints"
+                    value={constraints}
+                    onChange={(e) => setConstraints(e.target.value)}
+                    placeholder="e.g. 4 GB VRAM, <= 30 FPS"
+                    className="w-full rounded-md bg-black border border-zinc-800 px-2.5 py-1 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="chat-diversity" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                    Diversity
+                  </label>
+                  <select
+                    id="chat-diversity"
+                    value={diversityMode}
+                    onChange={(e) => setDiversityMode(e.target.value)}
+                    className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1 text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
                   >
-                    <div className="text-xs font-medium line-clamp-1">{item.request.question}</div>
-                    <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 mt-0.5">
-                      <span>{item.request.mode}</span>
-                      <span>{item.metrics.total_tokens} tok</span>
-                    </div>
-                  </button>
-                ))
-              )}
+                    <option value="hybrid">Diverse Models</option>
+                    <option value="same_model">Same Model</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label htmlFor="chat-rounds" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                      Rounds
+                    </label>
+                    <input
+                      id="chat-rounds"
+                      type="number"
+                      min={1}
+                      max={6}
+                      value={maxRounds}
+                      onChange={(e) => setMaxRounds(e.target.value)}
+                      className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1 text-zinc-200 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="chat-tokens" className="block text-zinc-500 mb-0.5 font-mono uppercase text-[10px]">
+                      Tokens
+                    </label>
+                    <input
+                      id="chat-tokens"
+                      type="number"
+                      min={500}
+                      max={20000}
+                      step={250}
+                      value={tokenBudget}
+                      onChange={(e) => setTokenBudget(e.target.value)}
+                      className="w-full rounded-md bg-black border border-zinc-800 px-2 py-1 text-zinc-200 font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
-        </div>
+
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-2 sm:p-2.5 focus-within:border-zinc-500 transition-colors">
+            <div className="flex items-end gap-2">
+              <label htmlFor="chat-prompt-input" className="sr-only">
+                Enter problem to debate
+              </label>
+              <textarea
+                id="chat-prompt-input"
+                rows={question.includes("\n") || question.length > 75 ? 3 : 1}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask a problem to debate... (Enter to send, Shift+Enter for newline)"
+                className="flex-1 bg-transparent resize-none px-2 py-1.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none max-h-28 overflow-y-auto"
+              />
+
+              <button
+                type="submit"
+                disabled={running || !question.trim()}
+                aria-label="Send debate prompt"
+                className="h-8 w-8 rounded-full bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-500 inline-flex items-center justify-center shrink-0 transition-transform duration-150 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                {running ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
+                )}
+              </button>
+            </div>
+
+            {/* Compact Options Strip Inside Chat Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 mt-1 border-t border-zinc-900 text-[10px] sm:text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Experiment Mode"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                  className="rounded-md bg-black border border-zinc-800 px-2 py-1 text-zinc-300 font-mono focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+                >
+                  <option value="hybrid_full">E6 · Full</option>
+                  <option value="adaptive_fixed">E5 · Adapt</option>
+                  <option value="structured">E4 · Struct</option>
+                  <option value="fixed_debate">E3 · Fixed</option>
+                  <option value="independent">E2 · Indep</option>
+                  <option value="single_llm">E1 · Single</option>
+                </select>
+
+                <select
+                  aria-label="Model Backend"
+                  value={modelStrategy}
+                  onChange={(e) => setModelStrategy(e.target.value)}
+                  className="rounded-md bg-black border border-zinc-800 px-2 py-1 text-zinc-300 font-mono focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white"
+                >
+                  <option value="simulator">Simulator</option>
+                  <option value="api">
+                    Free API {apiConfig?.api_key?.trim() || apiConfig?.provider_id === "ollama" ? "✓" : ""}
+                  </option>
+                  <option
+                    value="shared_local"
+                    disabled={!modelStatus?.strategies_ready?.shared_local}
+                  >
+                    RTX 2050 {modelStatus?.strategies_ready?.shared_local ? "✓" : "(Local)"}
+                  </option>
+                  <option
+                    value="hybrid"
+                    disabled={!modelStatus?.strategies_ready?.shared_local}
+                  >
+                    Hybrid {modelStatus?.strategies_ready?.shared_local ? "" : "(Local)"}
+                  </option>
+                </select>
+
+                <button
+                  type="button"
+                  aria-expanded={showOpts}
+                  onClick={() => setShowOpts((v) => !v)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono transition-colors",
+                    showOpts
+                      ? "border-white bg-white text-black font-semibold"
+                      : "border-zinc-800 bg-black text-zinc-400 hover:text-white hover:border-zinc-600"
+                  )}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Opts</span>
+                </button>
+              </div>
+
+              <span className="hidden sm:inline font-mono text-[10px] text-zinc-600 tabular-nums">
+                R{maxRounds} · {tokenBudget} tok
+              </span>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   );

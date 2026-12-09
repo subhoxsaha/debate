@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowRight, CheckCircle2, AlertTriangle, FileText } from "lucide-react";
+import AgentAvatar from "./AgentAvatar";
 
 export default function ArgumentMap({ session, liveArgs = [] }) {
   const rounds = session?.rounds || [];
@@ -44,7 +45,8 @@ export default function ArgumentMap({ session, liveArgs = [] }) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded bg-white text-black uppercase">
+                    <AgentAvatar role={arg.agent} size="sm" />
+                    <span className="text-xs font-mono font-bold text-white uppercase">
                       {arg.agent}
                     </span>
                     <span className="text-[11px] font-mono text-zinc-600">#{arg.id}</span>

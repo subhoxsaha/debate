@@ -108,9 +108,9 @@ export default function App() {
     : "Connecting...";
 
   return (
-    <div className="min-h-dvh lg:h-dvh bg-black text-zinc-100 flex flex-col lg:overflow-hidden">
+    <div className="h-dvh bg-black text-zinc-100 flex flex-col overflow-hidden">
       {/* Top Monochrome Command Bar */}
-      <header className="border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur sticky top-0 shrink-0 z-30">
+      <header className="border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur shrink-0 z-30">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-11 sm:h-14 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="h-7 w-7 sm:h-8 sm:w-8 rounded-md bg-white text-black flex items-center justify-center font-mono text-[11px] sm:text-xs font-bold shadow-sm">
@@ -196,7 +196,7 @@ export default function App() {
       </header>
 
       {/* Single-Screen Workspace Container */}
-      <main className="max-w-[1600px] w-full mx-auto px-2.5 sm:px-6 pt-2.5 sm:py-4 pb-16 md:pb-4 flex-1 min-h-0 flex flex-col">
+      <main className="max-w-[1600px] w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3.5 flex-1 min-h-0 flex flex-col">
         {activeTab === "room" && (
           <DebateRoom
             session={session}
@@ -235,11 +235,11 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Compact Bottom Tab Bar */}
+      {/* Mobile Compact Bottom Tab Bar (In-flow shrink-0 so chat composer never overlaps) */}
       <nav
         role="tablist"
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden shrink-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-6 h-13">
           {TABS.map(({ id, shortLabel, Icon }) => {

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Clock, StopCircle, Play } from "lucide-react";
+import AgentAvatar from "./AgentAvatar";
 import { cn } from "../lib/cn";
 
 export default function RoundTimeline({ session }) {
@@ -90,9 +91,12 @@ export default function RoundTimeline({ session }) {
             className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 animate-fade-slide-up"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
-              <span className="font-mono font-semibold uppercase px-2 py-0.5 rounded bg-white text-black">
-                {arg.agent}
-              </span>
+              <div className="flex items-center gap-2">
+                <AgentAvatar role={arg.agent} size="sm" />
+                <span className="font-mono font-semibold uppercase text-white">
+                  {arg.agent}
+                </span>
+              </div>
               <span className="font-mono tabular-nums text-zinc-500">
                 {arg.model_used} · {arg.tokens_used} tok · conf {(arg.confidence * 100).toFixed(0)}%
               </span>

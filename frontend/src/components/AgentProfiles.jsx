@@ -1,46 +1,32 @@
 import React from "react";
-import {
-  TerminalSquare,
-  ShieldAlert,
-  BookOpenCheck,
-  GitCompareArrows,
-  Scale,
-  Sparkles,
-  Check,
-  Minus,
-} from "lucide-react";
+import { Check, Minus } from "lucide-react";
+import AgentAvatar from "./AgentAvatar";
 import { cn } from "../lib/cn";
 
 const ROLE_META = {
   proposer: {
     label: "Agent A · Proposer",
     desc: "Develops initial hypothesis & revises against verified feedback",
-    Icon: TerminalSquare,
   },
   critic: {
     label: "Agent B · Critic",
     desc: "Identifies logical gaps, arithmetic errors & edge cases",
-    Icon: ShieldAlert,
   },
   researcher: {
     label: "Agent C · Researcher",
     desc: "Supplies empirical evidence, constraints & SymPy checks",
-    Icon: BookOpenCheck,
   },
   alternative: {
     label: "Agent D · Alternative",
     desc: "Proposes competing paradigms & architectural trade-offs",
-    Icon: GitCompareArrows,
   },
   judge: {
     label: "Agent E · Judge",
     desc: "Evaluates 6 rubric dimensions & enforces evidence-first truth",
-    Icon: Scale,
   },
   synthesizer: {
     label: "Agent F · Synthesizer",
     desc: "Integrates final verdict while preserving disagreements",
-    Icon: Sparkles,
   },
 };
 
@@ -76,7 +62,6 @@ export default function AgentProfiles({ session, liveArgs = [], policyArms = [] 
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-4">
         {Object.entries(ROLE_META).map(([role, meta]) => {
-          const Icon = meta.Icon;
           const isSelected = !selection || selection.selected_agents.includes(role);
           const latest = latestByRole[role];
           const confRatio = latest ? Math.min(1, Math.max(0, latest.confidence)) : 0;
@@ -94,16 +79,7 @@ export default function AgentProfiles({ session, liveArgs = [], policyArms = [] 
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={cn(
-                      "p-2 rounded-lg border shrink-0",
-                      isSelected
-                        ? "border-zinc-700 bg-zinc-900 text-white"
-                        : "border-zinc-900 bg-black text-zinc-600"
-                    )}
-                  >
-                    <Icon className="w-4 h-4" strokeWidth={1.75} />
-                  </div>
+                  <AgentAvatar role={role} size="lg" />
                   <div className="min-w-0">
                     <h3 className="text-xs font-semibold text-white text-balance">{meta.label}</h3>
                     <p className="text-[11px] text-zinc-400 mt-0.5 text-pretty">{meta.desc}</p>
